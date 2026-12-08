@@ -241,9 +241,18 @@ pub fn run() {
     let app = tauri::Builder::default()
         // Launching SpeakType again brings the running app forward instead of
         // starting a second copy with its own tray icon and hotkey.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::open_main_window(app, None);
-        }))
+        //
+        // On Linux the plugin claims a D-Bus name built from the bundle
+        // identifier, and `com.2048labs.speaktype` is not a valid one (no
+        // element may start with a digit): give it a valid name instead.
+        .plugin(
+            tauri_plugin_single_instance::Builder::new()
+                .callback(|app, _args, _cwd| {
+                    tray::open_main_window(app, None);
+                })
+                .dbus_id("com._2048labs.speaktype")
+                .build(),
+        )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

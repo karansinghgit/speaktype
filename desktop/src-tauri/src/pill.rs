@@ -47,8 +47,34 @@ pub fn set_interactive(app: &AppHandle, interactive: bool) {
     if let Some(window) = app.get_webview_window(LABEL)
         && window.is_visible().unwrap_or(false)
     {
-        let _ = window.set_ignore_cursor_events(!interactive);
+        set_ignore_cursor_events(window, !interactive);
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_ignore_cursor_events(window: tauri::WebviewWindow, ignore: bool) {
+    let _ = window.set_ignore_cursor_events(ignore);
+}
+
+/// On Linux, tao unwraps the window's `GdkWindow` when ignoring cursor events,
+/// and that only exists once GTK has realized the window: `is_visible` can be
+/// true before then, and the call aborts the app. Realize it first, on the
+/// GTK thread, and only then queue the request.
+#[cfg(target_os = "linux")]
+fn set_ignore_cursor_events(window: tauri::WebviewWindow, ignore: bool) {
+    use gtk::prelude::WidgetExt;
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(gtk_window) = target.gtk_window() else {
+            return;
+        };
+        if !gtk_window.is_realized() {
+            gtk_window.realize();
+        }
+        if gtk_window.window().is_some() {
+            let _ = target.set_ignore_cursor_events(ignore);
+        }
+    });
 }
 
 /// Moves the pill to `position` on the monitor under the mouse cursor.

@@ -42,6 +42,8 @@ pub fn permission_settings_url(kind: PermissionKind) -> Option<&'static str> {
 
 pub fn style_main_window(_window: &WebviewWindow) {}
 
+pub fn style_pill_window(_window: &WebviewWindow) {}
+
 /// Single-modifier hotkeys aren't supported here yet.
 pub const MODIFIER_HOTKEYS: &[&str] = &[];
 

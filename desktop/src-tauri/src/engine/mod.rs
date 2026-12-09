@@ -49,6 +49,16 @@ impl Engine {
         Ok(())
     }
 
+    /// Runs the loaded model once on a second of silence and discards the result,
+    /// so its weights are back in memory before a real transcription needs them.
+    pub fn prime(&mut self) {
+        let started = std::time::Instant::now();
+        let silence = [0.0; crate::audio::WHISPER_SAMPLE_RATE as usize];
+        if self.transcribe(&silence, "en").is_ok() {
+            eprintln!("[models] primed in {} ms", started.elapsed().as_millis());
+        }
+    }
+
     pub fn unload(&mut self) {
         self.loaded = None;
     }

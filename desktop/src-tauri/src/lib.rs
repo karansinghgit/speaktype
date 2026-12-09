@@ -190,8 +190,12 @@ impl AppState {
             .spawn(move || {
                 let state = app.state::<AppState>();
                 let mut engine = state.engine.lock_unpoisoned();
-                if let Err(e) = state.load_model(&app, &mut engine, model) {
-                    eprintln!("[models] warm-up failed: {e}");
+                match state.load_model(&app, &mut engine, model) {
+                    // macOS swaps an idle model out to disk, so the next dictation
+                    // would wait seconds to read it back. Run it once now, while
+                    // the user is still speaking, to bring it back into memory.
+                    Ok(()) => engine.prime(),
+                    Err(e) => eprintln!("[models] warm-up failed: {e}"),
                 }
             });
         if let Err(e) = spawned {

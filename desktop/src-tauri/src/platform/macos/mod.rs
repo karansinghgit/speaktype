@@ -7,6 +7,7 @@ mod permissions;
 use std::{path::Path, process::Command};
 
 use enigo::{Enigo, Key};
+use objc2::{class, msg_send, runtime::AnyObject};
 use tauri::{TitleBarStyle, WebviewWindow};
 
 pub use hotkey::MODIFIER_HOTKEYS;
@@ -66,4 +67,36 @@ pub fn setup_notes() -> Vec<String> {
 pub fn style_main_window(window: &WebviewWindow) {
     let _ = window.set_title_bar_style(TitleBarStyle::Overlay);
     let _ = window.set_title("");
+}
+
+/// Lets the recorder pill float over full-screen apps and follow the user across
+/// Spaces, like SpeakType 1's recorder panel. macOS only shows a window over
+/// another app's full-screen Space when it is a non-activating NSPanel, so the
+/// pill's NSWindow becomes one; `alwaysOnTop` alone left it hidden there.
+pub fn style_pill_window(window: &WebviewWindow) {
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    // NSWindowStyleMaskNonactivatingPanel.
+    const NONACTIVATING_PANEL: usize = 1 << 7;
+    // NSWindowCollectionBehavior: CanJoinAllSpaces | Stationary | IgnoresCycle | FullScreenAuxiliary.
+    let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+    // NSStatusWindowLevel: above full-screen windows and the menu bar.
+    let level: isize = 25;
+    let ns_window = ns_window as *mut AnyObject;
+    // SAFETY: `ns_window` is the pill's live NSWindow, and callers run this on the
+    // main thread. NSPanel is an NSWindow subclass without extra state, and the pill
+    // never uses what Tauri's own window class adds (focus changes, dragging).
+    unsafe {
+        objc2::ffi::object_setClass(ns_window, class!(NSPanel));
+        let ns_window = &*ns_window;
+        let mask: usize = msg_send![ns_window, styleMask];
+        let _: () = msg_send![ns_window, setStyleMask: mask | NONACTIVATING_PANEL];
+        let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
+        // Cleared first so AppKit sends the behavior to the window server even
+        // when it already holds the same value.
+        let _: () = msg_send![ns_window, setCollectionBehavior: 0usize];
+        let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
+        let _: () = msg_send![ns_window, setLevel: level];
+    }
 }

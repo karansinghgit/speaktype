@@ -8,7 +8,7 @@
 //! - `setup_notes`: OS-specific hints shown in Settings.
 //! - `permissions`, `request_permission`, `permission_settings_url`: the OS
 //!   permissions dictation needs, for onboarding and Settings.
-//! - `style_main_window`: native window chrome tweaks.
+//! - `style_main_window`, `style_pill_window`: native window tweaks.
 //! - `NEURAL_ENGINE`, `extract_zip`, `ORT_ACCELERATOR`: speech model acceleration.
 
 use enigo::{Direction, Enigo, Key, Keyboard};

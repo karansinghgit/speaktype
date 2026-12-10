@@ -289,6 +289,9 @@ pub fn run() {
             if let Some(main) = app.get_webview_window("main") {
                 platform::style_main_window(&main);
             }
+            if let Some(pill) = app.get_webview_window(pill::LABEL) {
+                platform::style_pill_window(&pill);
+            }
 
             // Shortcut registration waits on the main thread, so it can't run
             // here before the event loop starts.

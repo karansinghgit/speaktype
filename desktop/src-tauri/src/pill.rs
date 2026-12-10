@@ -37,6 +37,10 @@ pub fn update(app: &AppHandle, state: PillState, position: PillPosition, always_
     // Only reposition when appearing, so the pill doesn't jump mid-dictation.
     if !window.is_visible().unwrap_or(false) {
         place(app, position);
+        // macOS can drop the hidden pill from the other Spaces after the app has
+        // run for a while, so it is restyled each time it appears.
+        let pill = window.clone();
+        let _ = window.run_on_main_thread(move || crate::platform::style_pill_window(&pill));
         let _ = window.show();
     }
 }

@@ -84,8 +84,8 @@ pub fn style_pill_window(window: &WebviewWindow) {
     // NSStatusWindowLevel: above full-screen windows and the menu bar.
     let level: isize = 25;
     let ns_window = ns_window as *mut AnyObject;
-    // SAFETY: `ns_window` is the pill's live NSWindow, and setup runs on the main
-    // thread. NSPanel is an NSWindow subclass without extra state, and the pill
+    // SAFETY: `ns_window` is the pill's live NSWindow, and callers run this on the
+    // main thread. NSPanel is an NSWindow subclass without extra state, and the pill
     // never uses what Tauri's own window class adds (focus changes, dragging).
     unsafe {
         objc2::ffi::object_setClass(ns_window, class!(NSPanel));
@@ -93,6 +93,9 @@ pub fn style_pill_window(window: &WebviewWindow) {
         let mask: usize = msg_send![ns_window, styleMask];
         let _: () = msg_send![ns_window, setStyleMask: mask | NONACTIVATING_PANEL];
         let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
+        // Cleared first so AppKit sends the behavior to the window server even
+        // when it already holds the same value.
+        let _: () = msg_send![ns_window, setCollectionBehavior: 0usize];
         let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
         let _: () = msg_send![ns_window, setLevel: level];
     }

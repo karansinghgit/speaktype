@@ -1,6 +1,6 @@
 # Makefile for SpeakType
 
-.PHONY: help build clean clean-dev test lint format ci run run-dev run-release setup logs logs-live logs-errors logs-export install uninstall reinstall
+.PHONY: setup-llm help build clean clean-dev test lint format ci run run-dev run-release setup logs logs-live logs-errors logs-export install uninstall reinstall
 
 # Default target
 help:
@@ -8,6 +8,7 @@ help:
 	@echo ""
 	@echo "Development:"
 	@echo "  make setup         - Initial project setup"
+	@echo "  make setup-llm     - Create the local Ollama model for LLM post-processing"
 	@echo "  make build         - Build the project (Debug)"
 	@echo "  make run           - Run the application"
 	@echo "  make run-dev       - Build and run SpeakType-Dev.app"
@@ -56,6 +57,12 @@ setup:
 	@echo "Setting up project..."
 	@which swiftlint > /dev/null || echo "⚠️  SwiftLint not installed. Install with: brew install swiftlint"
 	@echo "✅ Setup complete!"
+
+# Download Qwen3 and create the clean-up model that LLM post-processing uses by default
+setup-llm:
+	@which ollama > /dev/null || { echo "Ollama is not installed. Get it from https://ollama.com"; exit 1; }
+	ollama pull qwen3:4b-instruct
+	ollama create speaktype-qwen3 -f ollama/speaktype-qwen3.Modelfile
 
 # Stamp BuildInfo.swift with the current compile timestamp
 stamp-build-info:

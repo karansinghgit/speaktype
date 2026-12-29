@@ -72,6 +72,18 @@ make build && make run
 
 ---
 
+## LLM Post-Processing (optional)
+
+SpeakType can send each transcript through a language model that removes filler words and fixes grammar. By default it uses [Ollama](https://ollama.com) on your Mac, so the text stays local.
+
+1. Install and open Ollama.
+2. In this repo, run `make setup-llm`. It downloads Qwen3-4B (2.5 GB) and creates the `speaktype-qwen3` model.
+3. In SpeakType, open Settings, turn on **LLM Post-Processing**, and check that Model is `speaktype-qwen3`.
+
+The model uses about 3.5 GB of memory while loaded. On an M4 Pro, short dictations take under a second; the first one after five idle minutes takes about two, because Ollama reloads the model.
+
+To change how it cleans up text, edit `ollama/speaktype-qwen3.Modelfile` and run `make setup-llm` again.
+
 ## Development
 
 ```bash

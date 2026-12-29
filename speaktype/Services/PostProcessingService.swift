@@ -14,9 +14,9 @@ class PostProcessingService {
     private static let keychainAccount = "api_key"
 
     static let defaultPrompt =
-        "You are a post-processor for voice dictation. Fix typos, remove filler words, correct grammar, and clean up the text while preserving the original meaning. Output ONLY the corrected text with no explanation."
+        "You are a post-processor for voice dictation. Fix typos, remove filler words, correct grammar, and clean up the text. When the speaker lists multiple items, format them as a line-separated list with each item on its own line. Output ONLY the corrected text with no explanation."
     static let defaultBaseURL = "http://localhost:11434/v1"
-    static let defaultModel = "qwen2.5:0.5b"
+    static let defaultModel = "speaktype-qwen3"
 
     var isEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: Self.enabledKey) }

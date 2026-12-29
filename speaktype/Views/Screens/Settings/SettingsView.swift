@@ -590,7 +590,7 @@ struct PostProcessingSettingsSection: View {
                 }
 
                 Text(
-                    "After transcription, sends the text to an LLM to fix typos, remove filler words, and clean up formatting. Defaults to Ollama (local) — install it from ollama.com and run: ollama pull qwen2.5:0.5b"
+                    "After transcription, sends the text to an LLM to fix typos, remove filler words, and clean up formatting. Defaults to Ollama (local) — install it from ollama.com, then run make setup-llm in the SpeakType repo."
                 )
                 .font(Typography.captionSmall)
                 .foregroundStyle(Color.textMuted)
@@ -619,12 +619,12 @@ struct PostProcessingSettingsSection: View {
                         Text("Model")
                             .font(Typography.bodyMedium)
                             .foregroundStyle(Color.textPrimary)
-                        TextField("qwen2.5:0.5b", text: $model)
+                        TextField(PostProcessingService.defaultModel, text: $model)
                             .textFieldStyle(.roundedBorder)
                             .font(Typography.bodySmall)
                             .onChange(of: model) { service.model = model }
                         Text(
-                            "For Ollama: qwen2.5:0.5b (fast, 290 MB) or gemma3:1b (better quality, 600 MB). For OpenAI: gpt-4o-mini."
+                            "For Ollama: speaktype-qwen3 (2.5 GB download, created by make setup-llm). Avoid models that think before answering; they are much slower. For OpenAI: gpt-4o-mini."
                         )
                         .font(Typography.captionSmall)
                         .foregroundStyle(Color.textMuted)

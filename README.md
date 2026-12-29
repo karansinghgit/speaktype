@@ -1,152 +1,168 @@
-# SpeakType
-
 <div align="center">
 
-![SpeakType Icon](speaktype/Assets.xcassets/AppIcon.appiconset/icon_256x256.png)
+<img src=".github/assets/icon.png" width="112" alt="SpeakType icon">
 
-**Fast, Offline Voice-to-Text for macOS**
+# SpeakType
 
-![SpeakType app screenshot](image.png)
-[![Download](https://img.shields.io/badge/Download-SpeakType.dmg-blueviolet?logo=apple&logoColor=white)](https://github.com/karansinghgit/speaktype/releases/latest)
-[![Swift](https://img.shields.io/badge/Swift-5.9-orange?logo=swift)](https://swift.org)
-[![Platform](https://img.shields.io/badge/Platform-macOS%2013.0+-blue?logo=apple)](https://www.apple.com/macos/)
-[![License](https://img.shields.io/badge/License-MIT-red)](LICENSE)
+**Talk instead of type, in any app. Free, open source, and 100% on your computer.**
 
-*Press a hotkey, speak, and instantly paste text anywhere on your Mac.*
+[![Download for macOS](https://img.shields.io/badge/macOS-Download-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/karansinghgit/speaktype/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Windows-Download-111111?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/karansinghgit/speaktype/releases/latest)
+[![Download for Linux](https://img.shields.io/badge/Linux-Download-111111?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/karansinghgit/speaktype/releases/latest)
+
+[![Stars](https://img.shields.io/github/stars/karansinghgit/speaktype?style=flat-square&color=111111)](https://github.com/karansinghgit/speaktype/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/karansinghgit/speaktype/total?style=flat-square&color=111111)](https://github.com/karansinghgit/speaktype/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-111111?style=flat-square)](LICENSE)
+
+<img src=".github/assets/speaktype.webp" alt="The SpeakType dashboard: 47,176 words transcribed, this week's activity and recent transcriptions" width="100%">
 
 </div>
 
----
-
 ## What is SpeakType?
 
-SpeakType is a **privacy-first, offline voice dictation tool** for macOS. Unlike online dictation services, everything runs **100% locally** using OpenAI's Whisper AI model via [WhisperKit](https://github.com/argmaxinc/WhisperKit). Support for Parakeet coming soon!
+SpeakType lets you type with your voice. Hold a key, say what you want to write, and let go. Your words appear wherever your cursor is: an email, a chat, a document, a code editor, anywhere.
 
-- **Privacy First** - Zero data leaves your Mac
-- **Lightning Fast** - Optimized for Apple Silicon
-- **Works Everywhere** - Any app, any text field
-- **Open Source** - Audit every line of code yourself
+Most voice typing apps send your recordings to a company's servers and charge a monthly fee. SpeakType does all the work on your own computer, so it's **free**, it **works without internet**, and **nothing you say ever leaves your computer**.
 
----
+## How it works
 
-## Installation
+1. **Install SpeakType** and open it.
+2. **Download a speech model** when SpeakType asks. This is the part that turns your voice into text. It's a one-time download of 75 MB to 1.6 GB, and SpeakType suggests one that suits your computer.
+3. **Hold your shortcut and talk.** Click into any text box, hold <kbd>fn</kbd> on a Mac or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> on Windows and Linux, speak, and let go. You can change the shortcut in Settings.
 
-### Requirements
+## Why people use it
 
-- macOS 13.0+ (Ventura or newer)
-- Apple Silicon (M1+) recommended
-- 2GB available storage (for AI models)
+|  | SpeakType | Typical voice typing apps |
+| --- | --- | --- |
+| **Cost** | Free, with no limits | Monthly subscription |
+| **Your recordings** | Stay on your computer | Uploaded to the company's servers |
+| **Without internet** | Works | Doesn't work |
+| **Account** | Not needed | Required |
 
-### Download
+- **⚡ Fast.** A 35-second ramble becomes neat, punctuated text in under two seconds.
+- **🪶 Light.** A 15 MB install that stays out of the way while you're not talking.
+- **⌨️ Works in every app.** It types into whatever you're using, and puts back anything you had copied.
+- **🌍 Many languages.** Up to 99 languages, depending on the model you pick.
+- **📖 Gets your words right.** Teach it names and terms it mishears, and filler words like "um" are removed.
+- **🕘 Keeps a history.** Copy and replay past dictations, and see how much typing you've saved.
 
-**[Download Latest Release](https://github.com/karansinghgit/speaktype/releases/latest)**
+## Download
 
-1. Download `SpeakType.dmg`
-2. Drag **SpeakType** to **Applications**
-3. Grant Microphone + Accessibility + Documents Folder permissions
-4. Download an AI model from Settings → AI Models
+**[Go to the downloads page](https://github.com/karansinghgit/speaktype/releases/latest)** and click the file for your computer:
 
-Press `fn` to start dictating.
+| Your computer | Download this file |
+| --- | --- |
+| **Mac**, Apple Silicon or Intel, macOS 13 or later | the file ending in `.dmg` |
+| **Windows** 10 or 11 | the file ending in `-setup.exe` |
+| **Linux:** Ubuntu, Debian, Mint or Pop!_OS | the file ending in `.deb` |
+| **Linux:** Fedora, RHEL or openSUSE | the file ending in `.rpm` |
+| **Linux:** any other distribution | the file ending in `.AppImage` |
 
-### Build from Source
+### Installing
 
-```bash
-git clone https://github.com/karansinghgit/speaktype.git
-cd speaktype
-make build && make run
-```
+**Mac**
+1. Open the `.dmg` file and drag SpeakType into your Applications folder.
+2. Open SpeakType. When asked, allow microphone access (so it can hear you) and accessibility access (so it can type for you).
 
----
+**Windows**
+1. Run the `-setup.exe` file.
+2. If a blue "Windows protected your PC" box appears, click **More info**, then **Run anyway**. You only need to do this once.
 
-## Usage
+**Linux**
+- **`.deb`:** double-click it to install with your software center, or run `sudo apt install ./SpeakType_*.deb`.
+- **`.rpm`:** double-click it, or run `sudo dnf install ./SpeakType-*.rpm`.
+- **`.AppImage`:** make it runnable with `chmod +x SpeakType_*.AppImage`, then double-click it.
 
-1. Press hotkey (`fn` by default)
-2. Speak your text
-3. Release hotkey
-4. Text appears!
+The extra step on Windows is there because the Windows app isn't signed by Microsoft yet. That's coming soon.
 
-**Tips:**
-- Speak naturally - Whisper handles accents well
-- Say punctuation: "comma", "period", "question mark"
-- Best results with 3-10 second clips
+## Questions
 
----
+<details>
+<summary><b>Is it really free?</b></summary>
 
-## LLM Post-Processing (optional)
+Yes. There's no trial, no word limit and no paid plan. SpeakType is open source under the MIT license, so anyone can read or reuse the code.
 
-SpeakType can send each transcript through a language model that removes filler words and fixes grammar. By default it uses [Ollama](https://ollama.com) on your Mac, so the text stays local.
+</details>
+
+<details>
+<summary><b>Does anything get sent over the internet?</b></summary>
+
+No. Your voice is turned into text on your computer. SpeakType only goes online to download speech models when you ask it to, and to check for new versions, which you can turn off in Settings. There's no account, and nothing is collected about how you use it.
+
+</details>
+
+<details>
+<summary><b>Which model should I pick?</b></summary>
+
+The one SpeakType recommends is a good start. Roughly: smaller models are quicker and use less memory, and larger ones make fewer mistakes. **Parakeet** models are very fast and cover English plus 24 other European languages. They aren't available on Intel Macs. **Whisper** models cover 99 languages. You can download several and switch any time.
+
+</details>
+
+<details>
+<summary><b>Where are my recordings and history kept?</b></summary>
+
+Only on your computer. You can delete single dictations or clear everything from the History screen.
+
+</details>
+
+<details>
+<summary><b>I used the old Mac app. Do I lose my history?</b></summary>
+
+No. SpeakType 1 offers SpeakType 2 as an update, and the first time you open it, your history, dictionary and settings come with you. You'll need to download a speech model again, since SpeakType 2 uses a different kind. If you'd rather stay on the old app, [SpeakType 1.3](https://github.com/karansinghgit/speaktype/releases/tag/v1.3.0) remains available.
+
+</details>
+
+<details>
+<summary><b>Something isn't working</b></summary>
+
+SpeakType 2 is new, and Windows and Linux support is especially young. Please [open an issue](https://github.com/karansinghgit/speaktype/issues) describing what happened and which computer you're on. It helps a lot.
+
+</details>
+
+## LLM Post-Processing (optional, original Mac app only)
+
+The original Mac app in `speaktype/` can send each transcript through a language model that removes filler words and fixes grammar. By default it uses [Ollama](https://ollama.com) on your Mac, so the text stays local.
 
 1. Install and open Ollama.
 2. In this repo, run `make setup-llm`. It downloads Qwen3-4B (2.5 GB) and creates the `speaktype-qwen3` model.
-3. In SpeakType, open Settings, turn on **LLM Post-Processing**, and check that Model is `speaktype-qwen3`.
+3. Build and open the original Mac app with `make run`, then open Settings, turn on **LLM Post-Processing**, and check that Model is `speaktype-qwen3`.
 
 The model uses about 3.5 GB of memory while loaded. On an M4 Pro, short dictations take under a second; the first one after five idle minutes takes about two, because Ollama reloads the model.
 
 To change how it cleans up text, edit `ollama/speaktype-qwen3.Modelfile` and run `make setup-llm` again.
 
-## Development
+## What's next
 
-```bash
-make build          # Build debug
-make run            # Run app
-make clean          # Clean build
-make test           # Run tests
-make dmg            # Create DMG installer
-```
+- **Smarter cleanup, still private:** an optional step that tidies up and formats what you said, using an AI model on your computer.
+- **iPhone and Android:** a SpeakType keyboard, with optional syncing between your devices.
+- **Words as you speak**, instead of after you stop.
+- **A signed Windows app**, so installing takes no extra steps.
 
-### Current Issues
+The **[roadmap](ROADMAP.md)** has the rest: what's being worked on now, what's coming later, and what SpeakType will never do.
 
-⚠️ When loading a model for the first time / switching to another model, there is a startup delay of 30-60 seconds. 
+## Help build SpeakType
 
-So the first transcription will appear ultra slow, but it will go back to instantaneous dictation right after it's warmed up. 
+Everyone is welcome, and you don't have to write code. Bug reports, ideas and design feedback all help.
 
-### Project Structure
+| If you know… | You could work on… |
+| --- | --- |
+| **React and TypeScript** | The app's screens, the recording bubble and the menu bar panel |
+| **Rust**, or want to learn it | Audio, speech models, shortcuts and typing on Mac, Windows and Linux |
+| **Design or product** | Feedback, ideas and polish |
+| **React Native** | The upcoming iPhone and Android app |
 
-```
-speaktype/
-├── App/           # Entry point
-├── Views/         # SwiftUI interface
-├── Models/        # Data models
-├── Services/      # Core functionality
-├── Controllers/   # Window management
-└── Resources/     # Assets & config
-```
+The project is new and the code is small and easy to find your way around, so it's a friendly place to learn. People who use Windows or Linux every day are especially welcome.
 
-### Tech Stack
-
-- **Swift 5.9+** / SwiftUI + AppKit
-- **[WhisperKit](https://github.com/argmaxinc/WhisperKit)** - Local Whisper inference
-- **[KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts)** - Global hotkeys
-- **AVFoundation** - Audio capture
-
----
-
-## Contributing
-
-1. Fork & clone
-2. Create a branch: `git checkout -b feature/my-feature`
-3. Make changes and run `make lint`
-4. Submit a PR
-
----
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
----
-
-## Credits
-
-- [WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax
-- [OpenAI Whisper](https://github.com/openai/whisper)
+Start with the **[contributing guide](CONTRIBUTING.md)**. It explains how to set up your computer, run and test SpeakType, and send your first change.
 
 ---
 
 <div align="center">
 
-**Made with ❤️ for developers**
+**If SpeakType saves you some typing, a star helps other people find it.**
 
-*Privacy-first • Open Source *
+[![Star SpeakType on GitHub](https://img.shields.io/github/stars/karansinghgit/speaktype?style=for-the-badge&logo=github&label=Star%20SpeakType&color=39f27a&labelColor=111111)](https://github.com/karansinghgit/speaktype)
 
 </div>
+
+<sub>Speech recognition by [OpenAI Whisper](https://github.com/openai/whisper) and [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), running on [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [ONNX Runtime](https://onnxruntime.ai), [WhisperKit](https://github.com/argmaxinc/WhisperKit) and [FluidAudio](https://github.com/FluidInference/FluidAudio). [MIT licensed](LICENSE).</sub>

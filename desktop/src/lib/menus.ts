@@ -1,6 +1,6 @@
 import { Menu } from "@tauri-apps/api/menu";
 import { api, type Settings } from "@/lib/api";
-import { LANGUAGES, languageName } from "@/lib/languages";
+import { chooseLanguage, languageChoices, languageName } from "@/lib/languages";
 
 const QUICK_LANGUAGES = ["en", "es", "fr", "de", "hi", "pt", "ja", "zh"];
 
@@ -37,35 +37,30 @@ export async function showModeMenu(settings: Settings) {
 }
 
 export async function showLanguageMenu(settings: Settings) {
-  const choose = (language: string) => {
-    const recentLanguages =
-      language === "auto"
-        ? settings.recentLanguages
-        : [language, ...settings.recentLanguages.filter((c) => c !== language)].slice(0, 5);
-    return save({ language, recentLanguages });
-  };
+  const model = (await api.listModels()).find((m) => m.id === settings.selectedModel);
+  const item = (code: string) => ({
+    text: languageName(code),
+    checked: settings.language === code,
+    action: () => save(chooseLanguage(settings, code)),
+  });
+  const choices = languageChoices(model).map(([code]) => code);
+
+  // No detection to offer, and few enough languages to list them all.
+  if (model?.requiresLanguage) {
+    const menu = await Menu.new({ items: choices.map(item) });
+    return menu.popup();
+  }
+
   const quick = [...new Set([settings.language, ...settings.recentLanguages, ...QUICK_LANGUAGES])]
     .filter((code) => code !== "auto")
     .slice(0, 6);
-
   const menu = await Menu.new({
     items: [
-      { text: "Detect automatically", checked: settings.language === "auto", action: () => choose("auto") },
+      item("auto"),
       { item: "Separator" },
-      ...quick.map((code) => ({
-        text: languageName(code),
-        checked: settings.language === code,
-        action: () => choose(code),
-      })),
+      ...quick.map(item),
       { item: "Separator" },
-      {
-        text: "More languages",
-        items: LANGUAGES.map(([code, name]) => ({
-          text: name,
-          checked: settings.language === code,
-          action: () => choose(code),
-        })),
-      },
+      { text: "More languages", items: choices.map(item) },
     ],
   });
   await menu.popup();

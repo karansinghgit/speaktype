@@ -94,7 +94,7 @@ No. Your voice is turned into text on your computer. SpeakType only goes online 
 <details>
 <summary><b>Which model should I pick?</b></summary>
 
-The one SpeakType recommends is a good start. Roughly: smaller models are quicker and use less memory, and larger ones make fewer mistakes. **Parakeet** models are very fast and cover English plus 24 other European languages. They aren't available on Intel Macs. **Whisper** models cover 99 languages. You can download several and switch any time.
+The one SpeakType recommends is a good start. Roughly: smaller models are quicker and use less memory, and larger ones make fewer mistakes. **Parakeet** models are very fast and cover English plus 24 other European languages. They aren't available on Intel Macs. **Whisper** models cover 99 languages. **TinyASR** is the smallest download and covers English, Russian and Ukrainian, but you have to choose which one you speak. You can download several and switch any time.
 
 </details>
 
@@ -153,4 +153,4 @@ Start with the **[contributing guide](CONTRIBUTING.md)**. It explains how to set
 
 </div>
 
-<sub>Speech recognition by [OpenAI Whisper](https://github.com/openai/whisper) and [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), running on [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [ONNX Runtime](https://onnxruntime.ai), [WhisperKit](https://github.com/argmaxinc/WhisperKit) and [FluidAudio](https://github.com/FluidInference/FluidAudio). [MIT licensed](LICENSE).</sub>
+<sub>Speech recognition by [OpenAI Whisper](https://github.com/openai/whisper), [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) and [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), running on [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [ONNX Runtime](https://onnxruntime.ai), [tinyasr](https://github.com/dkaraush/tinyasr), [WhisperKit](https://github.com/argmaxinc/WhisperKit) and [FluidAudio](https://github.com/FluidInference/FluidAudio). [MIT licensed](LICENSE).</sub>

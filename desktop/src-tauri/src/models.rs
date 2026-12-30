@@ -3,9 +3,12 @@
 //! - Whisper: GGML files that whisper.cpp publishes on Hugging Face. On macOS
 //!   each also gets a CoreML encoder so it can run on the Neural Engine.
 //! - Parakeet: int8 ONNX exports of NVIDIA's Parakeet TDT, one folder of files.
+//! - TinyASR: gzipped files from Telegram's Hugging Face repo, unpacked into one folder.
 
 use std::{
     collections::HashMap,
+    fs::File,
+    io::{BufReader, Seek},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -14,8 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::{LockExt, platform};
@@ -30,6 +35,24 @@ const PARAKEET_FILES: &[&str] = &[
     "encoder-model.int8.onnx",
 ];
 
+/// Pinned, so the files always match the runtime version and the checksums below.
+const TINYASR_REVISION: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
+
+pub const TINYASR_MODEL_FILE: &str = "en-ru-uk.tzf";
+pub const TINYASR_VAD_FILE: &str = "silero_vad.onnx";
+
+/// Files in the TinyASR model folder, with the SHA-256 of their gzipped downloads.
+const TINYASR_FILES: &[(&str, &str)] = &[
+    (
+        TINYASR_MODEL_FILE,
+        "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    ),
+    (
+        TINYASR_VAD_FILE,
+        "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    ),
+];
+
 /// Languages Parakeet TDT v3 transcribes.
 const PARAKEET_V3_LANGUAGES: &[&str] = &[
     "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt",
@@ -41,6 +64,7 @@ const PARAKEET_V3_LANGUAGES: &[&str] = &[
 pub enum EngineKind {
     Whisper,
     Parakeet,
+    TinyAsr,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -49,10 +73,10 @@ pub struct ModelInfo {
     pub id: &'static str,
     pub name: &'static str,
     pub engine: EngineKind,
-    /// Whisper: the GGML file name. Parakeet: the folder name.
+    /// Whisper: the GGML file name. Parakeet and TinyASR: the folder name.
     #[serde(skip)]
     pub file: &'static str,
-    /// Hugging Face repo for Parakeet files.
+    /// Hugging Face repo for Parakeet and TinyASR files.
     #[serde(skip)]
     pub repo: &'static str,
     /// CoreML encoder for the Neural Engine, as published next to the GGML file.
@@ -65,6 +89,8 @@ pub struct ModelInfo {
     pub english_only: bool,
     /// Languages the model can transcribe, or `None` for every Whisper language.
     pub languages: Option<&'static [&'static str]>,
+    /// The model can't detect the language: one of `languages` has to be chosen.
+    pub requires_language: bool,
     pub description: &'static str,
     /// Relative scores out of 10, shown as bars in AI Models.
     pub speed: f64,
@@ -78,10 +104,17 @@ const AUTO_ACCELERATOR_MB: u32 = 200;
 
 impl ModelInfo {
     pub fn supports_language(&self, language: &str) -> bool {
-        language == "auto"
-            || self
-                .languages
-                .is_none_or(|languages| languages.contains(&language))
+        if language == "auto" {
+            return !self.requires_language;
+        }
+        self.languages
+            .is_none_or(|languages| languages.contains(&language))
+    }
+
+    /// Whether dictation can run with this language setting. For most models the
+    /// setting is only a hint, so anything goes.
+    pub fn accepts_language_setting(&self, language: &str) -> bool {
+        !self.requires_language || self.supports_language(language)
     }
 }
 
@@ -96,6 +129,7 @@ const WHISPER: ModelInfo = ModelInfo {
     accelerator_mb: 0,
     english_only: false,
     languages: None,
+    requires_language: false,
     description: "",
     speed: 0.0,
     accuracy: 0.0,
@@ -214,6 +248,22 @@ pub const CATALOG: &[ModelInfo] = &[
         min_ram_gb: 2,
         ..WHISPER
     },
+    ModelInfo {
+        id: "tinyasr-en-ru-uk",
+        name: "TinyASR (English, Russian, Ukrainian)",
+        engine: EngineKind::TinyAsr,
+        file: "tinyasr-en-ru-uk",
+        repo: "TelegramMessenger/TinyASR",
+        size_mb: 34,
+        languages: Some(&["en", "ru", "uk"]),
+        requires_language: true,
+        description: "Smallest download, with punctuation. You choose which language you speak.",
+        // Estimates based on upstream's published benchmarks, not measured in SpeakType.
+        speed: 9.6,
+        accuracy: 8.5,
+        min_ram_gb: 2,
+        ..WHISPER
+    },
 ];
 
 /// Whether this build includes Parakeet. Intel Macs don't (see build.rs).
@@ -272,8 +322,29 @@ struct Asset {
     url: String,
     /// Where the finished file (or, for zips, the extracted folder) ends up.
     dest: PathBuf,
-    /// Zipped folders are extracted next to `dest` and the zip is removed.
-    zipped: bool,
+    packing: Packing,
+}
+
+/// How an asset is packed for download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Packing {
+    None,
+    /// A folder, extracted next to `dest`. The zip is removed.
+    Zip,
+    /// A single file, checked against the SHA-256 of the gzip before unpacking.
+    Gzip {
+        sha256: &'static str,
+    },
+}
+
+impl Packing {
+    fn part_suffix(self) -> &'static str {
+        match self {
+            Packing::None => ".part",
+            Packing::Zip => ".zip.part",
+            Packing::Gzip { .. } => ".gz.part",
+        }
+    }
 }
 
 /// Gives up on a connection that stops sending data, instead of showing the
@@ -303,7 +374,7 @@ impl ModelStore {
         self.active.lock_unpoisoned()
     }
 
-    /// The Whisper file or Parakeet folder the engine loads.
+    /// The Whisper file, or the Parakeet or TinyASR folder, the engine loads.
     pub fn path(&self, model: &ModelInfo) -> PathBuf {
         self.dir.join(model.file)
     }
@@ -321,7 +392,7 @@ impl ModelStore {
                 let mut assets = vec![Asset {
                     url: format!("{WHISPER_BASE_URL}/{}", model.file),
                     dest: self.path(model),
-                    zipped: false,
+                    packing: Packing::None,
                 }];
                 if let (true, Some(zip), Some(dest)) = (
                     with_accelerator,
@@ -331,7 +402,7 @@ impl ModelStore {
                     assets.push(Asset {
                         url: format!("{WHISPER_BASE_URL}/{zip}"),
                         dest,
-                        zipped: true,
+                        packing: Packing::Zip,
                     });
                 }
                 assets
@@ -341,7 +412,18 @@ impl ModelStore {
                 .map(|file| Asset {
                     url: format!("https://huggingface.co/{}/resolve/main/{file}", model.repo),
                     dest: self.path(model).join(file),
-                    zipped: false,
+                    packing: Packing::None,
+                })
+                .collect(),
+            EngineKind::TinyAsr => TINYASR_FILES
+                .iter()
+                .map(|&(file, sha256)| Asset {
+                    url: format!(
+                        "https://huggingface.co/{}/resolve/{TINYASR_REVISION}/models/{file}.gz",
+                        model.repo
+                    ),
+                    dest: self.path(model).join(file),
+                    packing: Packing::Gzip { sha256 },
                 })
                 .collect(),
         }
@@ -359,6 +441,10 @@ impl ModelStore {
             EngineKind::Parakeet => {
                 let dir = self.path(model);
                 PARAKEET_FILES.iter().all(|f| dir.join(f).is_file())
+            }
+            EngineKind::TinyAsr => {
+                let dir = self.path(model);
+                TINYASR_FILES.iter().all(|(f, _)| dir.join(f).is_file())
             }
         }
     }
@@ -548,11 +634,7 @@ impl Download<'_> {
             .map_err(|e| e.to_string())?;
         let part = with_suffix(
             &asset.dest,
-            &format!(
-                ".{}{}",
-                self.model_id,
-                if asset.zipped { ".zip.part" } else { ".part" }
-            ),
+            &format!(".{}{}", self.model_id, asset.packing.part_suffix()),
         );
 
         if let Err(e) = self.fetch_to(&asset.url, &part, expected, on_bytes).await {
@@ -560,24 +642,31 @@ impl Download<'_> {
             return Err(e);
         }
 
-        let result = if asset.zipped {
-            // Extract into a temporary folder, then move the result into place, so a
-            // half-extracted folder never looks installed. Unzipping takes a while,
-            // so it runs off the async runtime.
-            let staging = with_suffix(&asset.dest, &format!(".{}.extracting", self.model_id));
-            let (zip, dest) = (part.clone(), asset.dest.clone());
-            let installed = tauri::async_runtime::spawn_blocking(move || {
-                let result = install_zip(&zip, &staging, &dest);
+        // Packed files are extracted to a temporary place, then moved, so a half-extracted
+        // model never looks installed. Unpacking takes a while, so it runs off the async
+        // runtime.
+        let staging = with_suffix(&asset.dest, &format!(".{}.extracting", self.model_id));
+        let (archive, dest) = (part.clone(), asset.dest.clone());
+        let result = match asset.packing {
+            Packing::None => tokio::fs::rename(&part, &asset.dest)
+                .await
+                .map_err(|e| e.to_string()),
+            Packing::Zip => tauri::async_runtime::spawn_blocking(move || {
+                let result = install_zip(&archive, &staging, &dest);
                 let _ = std::fs::remove_dir_all(&staging);
                 result
             })
             .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-            installed.map_err(|e| format!("Couldn't unpack the Neural Engine files: {e}"))
-        } else {
-            tokio::fs::rename(&part, &asset.dest)
-                .await
-                .map_err(|e| e.to_string())
+            .unwrap_or_else(|e| Err(e.to_string()))
+            .map_err(|e| format!("Couldn't unpack the Neural Engine files: {e}")),
+            Packing::Gzip { sha256 } => tauri::async_runtime::spawn_blocking(move || {
+                let result = install_gzip(&archive, &staging, &dest, sha256);
+                let _ = std::fs::remove_file(&staging);
+                result
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+            .map_err(|e| format!("Couldn't unpack the model: {e}")),
         };
         let _ = tokio::fs::remove_file(&part).await;
         result
@@ -644,6 +733,25 @@ fn install_zip(zip: &Path, staging: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
+/// Checks `archive` against `sha256`, unpacks it into `staging` and moves that into place.
+fn install_gzip(archive: &Path, staging: &Path, dest: &Path, sha256: &str) -> Result<(), String> {
+    let mut packed = File::open(archive).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut packed, &mut hasher).map_err(|e| e.to_string())?;
+    if format!("{:x}", hasher.finalize()) != sha256 {
+        return Err("the downloaded file is damaged. Try again".into());
+    }
+
+    packed.rewind().map_err(|e| e.to_string())?;
+    let mut unpacked = File::create(staging).map_err(|e| e.to_string())?;
+    std::io::copy(&mut GzDecoder::new(BufReader::new(packed)), &mut unpacked)
+        .map_err(|e| e.to_string())?;
+    // On disk before it's renamed, so a power loss can't leave a truncated model.
+    unpacked.sync_all().map_err(|e| e.to_string())?;
+    drop(unpacked);
+    std::fs::rename(staging, dest).map_err(|e| e.to_string())
+}
+
 /// Whether a model's Neural Engine files download with it by default on this OS.
 fn auto_accelerator(model: &ModelInfo) -> bool {
     platform::NEURAL_ENGINE
@@ -677,6 +785,52 @@ mod tests {
         assert!(!v3.supports_language("hi"));
         assert!(find("large-v3-turbo").unwrap().supports_language("hi"));
         assert!(!find("small-en").unwrap().supports_language("fr"));
+    }
+
+    #[test]
+    fn tinyasr_needs_one_of_its_languages() {
+        let tiny = find("tinyasr-en-ru-uk").unwrap();
+        for language in ["en", "ru", "uk"] {
+            assert!(tiny.accepts_language_setting(language), "{language}");
+        }
+        for language in ["auto", "de", ""] {
+            assert!(!tiny.accepts_language_setting(language), "{language}");
+        }
+        // Elsewhere the setting is a hint, so nothing is refused.
+        assert!(
+            find("parakeet-tdt-v3")
+                .unwrap()
+                .accepts_language_setting("hi")
+        );
+        assert!(find("base").unwrap().accepts_language_setting("auto"));
+        // A model that needs a language has to say which ones it has.
+        assert!(
+            CATALOG
+                .iter()
+                .all(|m| !m.requires_language || m.languages.is_some())
+        );
+    }
+
+    #[test]
+    fn tinyasr_assets_are_pinned_and_unpacked_into_one_folder() {
+        let store = ModelStore::new(PathBuf::from("/models"));
+        let assets = store.assets(find("tinyasr-en-ru-uk").unwrap(), true);
+        assert_eq!(assets.len(), TINYASR_FILES.len());
+        assert_eq!(
+            assets[0].url,
+            format!(
+                "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{TINYASR_REVISION}/models/en-ru-uk.tzf.gz"
+            )
+        );
+        assert_eq!(
+            assets[0].dest,
+            PathBuf::from("/models/tinyasr-en-ru-uk/en-ru-uk.tzf")
+        );
+        assert!(
+            assets
+                .iter()
+                .all(|a| matches!(a.packing, Packing::Gzip { sha256 } if sha256.len() == 64))
+        );
     }
 
     #[test]
@@ -723,6 +877,12 @@ mod tests {
                         std::fs::write(path.join(file), b"onnx").unwrap();
                     }
                 }
+                EngineKind::TinyAsr => {
+                    std::fs::create_dir_all(&path).unwrap();
+                    for (file, _) in TINYASR_FILES {
+                        std::fs::write(path.join(file), b"tzf").unwrap();
+                    }
+                }
             }
         }
     }
@@ -742,13 +902,13 @@ mod tests {
         assert_eq!(plain.len(), 1);
         assert_eq!(plain[0].dest, PathBuf::from("/models/ggml-base.bin"));
         assert_eq!(plain[0].url, format!("{WHISPER_BASE_URL}/ggml-base.bin"));
-        assert!(!plain[0].zipped);
+        assert_eq!(plain[0].packing, Packing::None);
 
         let accelerated = store.assets(model, true);
         if platform::NEURAL_ENGINE {
             assert_eq!(accelerated.len(), 2);
             let encoder = &accelerated[1];
-            assert!(encoder.zipped);
+            assert_eq!(encoder.packing, Packing::Zip);
             assert_eq!(
                 encoder.dest,
                 PathBuf::from("/models/ggml-base-encoder.mlmodelc")
@@ -792,6 +952,40 @@ mod tests {
         std::fs::remove_file(temp.store.path(model).join(PARAKEET_FILES[1])).unwrap();
         assert!(!temp.store.is_downloaded(model.id));
         assert!(!temp.store.is_downloaded("no-such-model"));
+    }
+
+    #[test]
+    fn tinyasr_is_ready_only_with_every_file_and_deletes_cleanly() {
+        let temp = TempStore::new();
+        let model = find("tinyasr-en-ru-uk").unwrap();
+        temp.touch(model);
+        assert!(temp.store.is_downloaded(model.id));
+        std::fs::remove_file(temp.store.path(model).join(TINYASR_VAD_FILE)).unwrap();
+        assert!(!temp.store.is_downloaded(model.id));
+        temp.store.delete(model.id).unwrap();
+        assert!(!temp.store.path(model).exists());
+    }
+
+    #[test]
+    fn gzip_files_are_checked_before_they_are_installed() {
+        let temp = TempStore::new();
+        let (archive, staging, dest) = (
+            temp.root.join("model.gz"),
+            temp.root.join("model.extracting"),
+            temp.root.join("model"),
+        );
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, b"weights").unwrap();
+        let packed = encoder.finish().unwrap();
+        std::fs::write(&archive, &packed).unwrap();
+
+        assert!(install_gzip(&archive, &staging, &dest, &"0".repeat(64)).is_err());
+        assert!(!dest.exists());
+
+        let sha256 = format!("{:x}", Sha256::digest(&packed));
+        install_gzip(&archive, &staging, &dest, &sha256).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"weights");
+        assert!(!staging.exists());
     }
 
     #[test]

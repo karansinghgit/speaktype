@@ -4234,6 +4234,7 @@ dependencies = [
  "core-foundation",
  "cpal",
  "enigo",
+ "flate2",
  "futures-util",
  "hound",
  "objc2",
@@ -4243,6 +4244,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2",
  "symphonia",
  "sysinfo",
  "tauri",
@@ -4250,6 +4252,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tinyasr",
  "tokio",
  "transcribe-rs",
  "uuid",
@@ -5046,6 +5049,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

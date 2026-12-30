@@ -25,6 +25,7 @@ use crate::{
     AppState, LockExt,
     audio::{Captured, Recording},
     history::now_ms,
+    models,
     paste::Paster,
     pill::{self, PillState},
     pipeline,
@@ -335,6 +336,12 @@ impl Session {
         }
         if !self.state().models.is_downloaded(&settings.selected_model) {
             return self.flash("Model not downloaded", ERROR_MESSAGE);
+        }
+        // Checked before recording, so nobody speaks for nothing.
+        if models::find(&settings.selected_model)
+            .is_some_and(|m| !m.accepts_language_setting(&settings.language))
+        {
+            return self.flash(pipeline::Error::Language.message(), ERROR_MESSAGE);
         }
 
         let app = self.app.clone();

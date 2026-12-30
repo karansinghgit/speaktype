@@ -3,9 +3,11 @@
 //! - Whisper runs through whisper.cpp. On macOS it uses Metal, and the Neural
 //!   Engine for the encoder when the model's CoreML companion is downloaded.
 //! - Parakeet runs through ONNX Runtime.
+//! - TinyASR runs on its own Rust runtime, on the CPU.
 
 #[cfg(parakeet)]
 mod parakeet;
+mod tiny_asr;
 mod whisper;
 
 use std::path::Path;
@@ -18,6 +20,8 @@ enum Loaded {
     Whisper(whisper::Whisper),
     #[cfg(parakeet)]
     Parakeet(parakeet::Parakeet),
+    /// Boxed because it is far larger than the others.
+    TinyAsr(Box<tiny_asr::TinyAsr>),
 }
 
 /// At most one model in memory, with the id it was loaded as.
@@ -44,6 +48,7 @@ impl Engine {
             EngineKind::Parakeet => Loaded::Parakeet(parakeet::Parakeet::load(path)?),
             #[cfg(not(parakeet))]
             EngineKind::Parakeet => return Err("Parakeet models don't run on Intel Macs".into()),
+            EngineKind::TinyAsr => Loaded::TinyAsr(Box::new(tiny_asr::TinyAsr::load(path)?)),
         };
         self.loaded = Some((model.id, loaded));
         Ok(())
@@ -54,12 +59,13 @@ impl Engine {
     }
 
     /// Transcribes 16 kHz mono audio. `language` is a Whisper code or "auto";
-    /// Parakeet detects the language itself.
+    /// Parakeet detects the language itself, and TinyASR needs one it has, not "auto".
     pub fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<String, String> {
         match &mut self.loaded {
             Some((_, Loaded::Whisper(model))) => model.transcribe(samples, language),
             #[cfg(parakeet)]
             Some((_, Loaded::Parakeet(model))) => model.transcribe(samples),
+            Some((_, Loaded::TinyAsr(model))) => model.transcribe(samples, language),
             None => Err("No model loaded".into()),
         }
     }

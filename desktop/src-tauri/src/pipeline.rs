@@ -18,6 +18,8 @@ use crate::{
 #[derive(Debug)]
 pub enum Error {
     NoModel,
+    /// The model can't detect the language, and none it has is chosen.
+    Language,
     ModelLoad(String),
     Transcribe(String),
     NoSpeech,
@@ -28,6 +30,7 @@ impl Error {
     pub fn message(&self) -> &'static str {
         match self {
             Error::NoModel => "No model selected",
+            Error::Language => "Choose a supported language",
             Error::ModelLoad(_) => "Model load failed",
             Error::Transcribe(_) => "Transcription failed",
             Error::NoSpeech => "No speech detected",
@@ -38,7 +41,7 @@ impl Error {
     pub fn detail(&self) -> Option<&str> {
         match self {
             Error::ModelLoad(e) | Error::Transcribe(e) => Some(e),
-            Error::NoModel | Error::NoSpeech => None,
+            Error::NoModel | Error::Language | Error::NoSpeech => None,
         }
     }
 }
@@ -70,6 +73,9 @@ pub fn run(
     let model = models::find(&settings.selected_model)
         .filter(|m| state.models.is_downloaded(m.id))
         .ok_or(Error::NoModel)?;
+    if !model.accepts_language_setting(&settings.language) {
+        return Err(Error::Language);
+    }
 
     let mut engine = lock_engine(&state, &on_warming);
     if engine.loaded_model() != Some(model.id) {
@@ -158,6 +164,7 @@ mod tests {
     fn errors_show_their_detail_when_they_have_one() {
         assert_eq!(Error::NoModel.to_string(), "No model selected");
         assert_eq!(Error::NoSpeech.to_string(), "No speech detected");
+        assert_eq!(Error::Language.to_string(), "Choose a supported language");
         assert_eq!(
             Error::ModelLoad("file is corrupt".into()).to_string(),
             "Model load failed: file is corrupt"

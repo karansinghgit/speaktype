@@ -3,7 +3,7 @@ name = "speaktype-desktop"
 version = "2.0.0"
 description = "Offline voice dictation for macOS, Windows and Linux"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [lib]
 name = "speaktype_lib"
@@ -42,6 +42,10 @@ hound = "3"
 symphonia = { version = "0.6", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "vorbis", "wav", "pcm", "adpcm", "aiff", "caf", "mkv"] }
 plist = "1"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+flate2 = "1"
+sha2 = "0.10"
+# Copied from a pinned commit. vendor/README.md says which, and why.
+tinyasr = { path = "vendor/tinyasr" }
 
 # Parakeet, through ONNX Runtime. It has no build for Intel Macs (see build.rs).
 [target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
@@ -59,6 +63,10 @@ core-foundation = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+
+# Its kernels are plain Rust, far too slow for dictation without optimization.
+[profile.dev.package.tinyasr]
+opt-level = 3
 
 [profile.release]
 lto = true

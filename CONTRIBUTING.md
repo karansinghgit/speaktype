@@ -52,7 +52,7 @@ desktop/
 │   ├── src/
 │   │   ├── commands.rs          Commands the interface can call
 │   │   ├── dictation.rs         Record → transcribe → paste, as a small state machine
-│   │   ├── audio.rs  engine/    Microphone capture and the Whisper and Parakeet engines
+│   │   ├── audio.rs  engine/    Microphone capture and the Whisper, Parakeet and TinyASR engines
 │   │   ├── models.rs            Model catalog and downloads
 │   │   ├── history.rs  settings.rs  legacy.rs (import from SpeakType 1)
 │   │   └── platform/            Everything OS-specific
@@ -74,7 +74,7 @@ Every system needs:
 
 - **Git**
 - **Node.js 22 or newer** ([nodejs.org](https://nodejs.org), or `nvm install 22`)
-- **Rust**, the current stable version, installed with [rustup](https://rustup.rs). SpeakType needs at least 1.88.
+- **Rust**, the current stable version, installed with [rustup](https://rustup.rs). SpeakType needs at least 1.89.
 - **CMake**, used to build the Whisper engine
 
 Then clone the repo and install the interface's dependencies:
@@ -297,6 +297,9 @@ cargo run --release --example transcribe_wav -- download parakeet-tdt-v3 ./bench
 
 # Transcribe a WAV file 3 times and print the timings
 cargo run --release --example transcribe_wav -- parakeet-tdt-v3 ./bench-models clip.wav 3
+
+# TinyASR can't detect the language, so name it at the end
+cargo run --release --example transcribe_wav -- tinyasr-en-ru-uk ./bench-models clip.wav 3 en
 ```
 
 Model ids are in `src/models.rs` (`parakeet-tdt-v3`, `base-en`, `large-v3-turbo`…). Include before and after numbers in any pull request that's meant to make transcription faster.

@@ -43,7 +43,7 @@ import { api, errorMessage, type InputDevice, type LegacyStatus, type Settings, 
 import { cn } from "@/lib/cn";
 import { describeImport } from "@/lib/format";
 
-import { LANGUAGES, languageName } from "@/lib/languages";
+import { chooseLanguage, languageChoices, languageName } from "@/lib/languages";
 import { useStore } from "@/lib/store";
 
 type Tab = "general" | "audio" | "permissions";
@@ -205,23 +205,20 @@ function GeneralTab() {
 }
 
 function LanguageSection() {
-  const { settings } = useStore();
+  const { settings, models } = useStore();
   const save = useSave();
+  const model = models.find((m) => m.id === settings.selectedModel);
+  const required = model?.requiresLanguage ?? false;
 
-  const recents = settings.recentLanguages.filter((code) => code !== settings.language);
+  const choices = languageChoices(model);
+  const recents = settings.recentLanguages.filter(
+    (code) => code !== settings.language && choices.some(([choice]) => choice === code),
+  );
   const options: SelectOption<string>[] = [
-    { value: "auto", label: "Detect automatically" },
+    ...(required ? [] : [{ value: "auto", label: "Detect automatically" }]),
     ...recents.map((code) => ({ value: code, label: languageName(code), detail: "Recent" })),
-    ...LANGUAGES.filter(([code]) => !recents.includes(code)).map(([code, name]) => ({ value: code, label: name })),
+    ...choices.filter(([code]) => !recents.includes(code)).map(([code, name]) => ({ value: code, label: name })),
   ];
-
-  const choose = (language: string) => {
-    const recentLanguages =
-      language === "auto"
-        ? settings.recentLanguages
-        : [language, ...settings.recentLanguages.filter((c) => c !== language)].slice(0, 5);
-    save({ language, recentLanguages });
-  };
 
   return (
     <Section title="Spoken language">
@@ -229,13 +226,18 @@ function LanguageSection() {
         icon={Globe}
         tone="neutral"
         label="Language you speak"
-        description="A hint for transcription. It doesn't translate, and a wrong hint can give poor results, so detection is the safest choice."
+        description={
+          required
+            ? "Your current model can't detect the language, so choose the one you speak. It doesn't translate."
+            : "A hint for transcription. It doesn't translate, and a wrong hint can give poor results, so detection is the safest choice."
+        }
       >
         <Select
           value={settings.language}
           options={options}
-          onChange={choose}
-          searchable
+          onChange={(language) => save(chooseLanguage(settings, language))}
+          placeholder="Choose a language"
+          searchable={!required}
           aria-label="Spoken language"
           className="w-[240px]"
         />

@@ -3,7 +3,7 @@
 use serde::Serialize;
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
-use crate::models::{CATALOG, ModelInfo};
+use crate::models::{CATALOG, EngineKind, ModelInfo};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +92,8 @@ fn apple_silicon_generation(chip: &str) -> Option<u32> {
 pub fn recommend(device: &DeviceInfo, language: &str) -> Recommendation {
     let candidates: Vec<&ModelInfo> = crate::models::available()
         .filter(|m| m.supports_language(language))
+        // Its scores are estimates, so it's offered but not recommended until measured here.
+        .filter(|m| m.engine != EngineKind::TinyAsr)
         .collect();
     let fits: Vec<&ModelInfo> = candidates
         .iter()
@@ -186,6 +188,14 @@ mod tests {
     fn recommends_whisper_for_languages_parakeet_lacks() {
         let rec = recommend(&device("Apple M3", 16, true), "hi");
         assert_eq!(rec.model_id, "large-v3-turbo-q5");
+    }
+
+    #[test]
+    fn never_recommends_tinyasr() {
+        for language in ["auto", "en", "ru", "uk"] {
+            let rec = recommend(&device("Intel Celeron", 2, false), language);
+            assert_ne!(rec.model_id, "tinyasr-en-ru-uk", "{language}");
+        }
     }
 
     #[test]

@@ -63,7 +63,7 @@ export interface InputDevice {
   isDefault: boolean;
 }
 
-export type EngineKind = "whisper" | "parakeet";
+export type EngineKind = "whisper" | "parakeet" | "tinyAsr";
 
 export interface ModelStatus {
   id: string;
@@ -78,6 +78,8 @@ export interface ModelStatus {
   englishOnly: boolean;
   /** Languages it transcribes, or null for all Whisper languages. */
   languages: string[] | null;
+  /** It can't detect the language: one of `languages` has to be chosen. */
+  requiresLanguage: boolean;
   description: string;
   speed: number;
   accuracy: number;

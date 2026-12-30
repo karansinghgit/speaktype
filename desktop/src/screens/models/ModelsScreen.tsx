@@ -1,10 +1,11 @@
 import { ArrowDown, Check, Laptop, RotateCw, Sparkles, Trash2, TriangleAlert, X, Zap } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Badge, Button, Card, ConfirmDialog, IconButton, IconTile, Page, PageHeader, ProgressBar, Spinner } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog, IconButton, IconTile, Page, PageHeader, ProgressBar, Select, Spinner } from "@/components/ui";
 import { api, type ModelStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { accuracyTier, formatBytes, formatLanguages, formatModelSize, speedTier } from "@/lib/format";
 import { useDeviceReport, useEngineStatus } from "@/lib/hooks";
+import { chooseLanguage, languageChoices, needsLanguageChoice } from "@/lib/languages";
 import { useStore } from "@/lib/store";
 
 /** Model, speed, accuracy, size, action. Speed and accuracy fold into the model column in narrow windows. */
@@ -180,12 +181,36 @@ function ModelRow({ model, recommended }: { model: ModelStatus; recommended: boo
         </div>
       </div>
 
+      {active && model.requiresLanguage && <LanguageChoice model={model} />}
+
       {error && (
         <p className="mt-3 flex items-start gap-2 type-small text-danger">
           <TriangleAlert size={14} className="mt-0.5 shrink-0" />
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+/** For the model in use, when it can't detect the language by itself. */
+function LanguageChoice({ model }: { model: ModelStatus }) {
+  const { settings, updateSettings } = useStore();
+  const missing = needsLanguageChoice(model, settings.language);
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 pl-8">
+      <Select
+        value={settings.language}
+        options={languageChoices(model).map(([value, label]) => ({ value, label }))}
+        onChange={(language) => updateSettings(chooseLanguage(settings, language))}
+        placeholder="Choose a language"
+        aria-label="Language you speak"
+        className="w-[200px]"
+      />
+      <span className="flex items-center gap-1.5 type-small text-ink-secondary">
+        {missing && <TriangleAlert size={14} className="shrink-0 text-warning" />}
+        {missing ? "Choose the language you speak to start dictating." : "This model only writes the language chosen here."}
+      </span>
     </div>
   );
 }

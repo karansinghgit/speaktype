@@ -27,6 +27,7 @@ import {
   startOfDay,
 } from "@/lib/format";
 import { useCopy, useEngineStatus, useHistory, useNow } from "@/lib/hooks";
+import { needsLanguageChoice } from "@/lib/languages";
 import { useStore } from "@/lib/store";
 
 export function DashboardScreen({ onNavigate }: { onNavigate: (route: Route) => void }) {
@@ -61,6 +62,8 @@ function ReadinessBar({ onNavigate }: { onNavigate: (route: Route) => void }) {
 
   const notices: { icon: LucideIcon; text: string }[] = [];
   if (status.hotkeyError) notices.push({ icon: TriangleAlert, text: `${status.hotkeyError}. Choose another hotkey in Settings.` });
+  if (model && needsLanguageChoice(model, settings.language))
+    notices.push({ icon: TriangleAlert, text: `${model.name} can't detect your language. Choose it in AI Models.` });
   for (const note of status.setupNotes) notices.push({ icon: TriangleAlert, text: note });
 
   return (

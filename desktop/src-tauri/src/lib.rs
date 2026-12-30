@@ -62,12 +62,13 @@ pub mod devtools {
     }
 
     /// Loads a catalog model from `models_dir` and transcribes a WAV file
-    /// `runs` times, printing load and transcription times.
+    /// `runs` times, printing load and transcription times. `language` is a code or "auto".
     pub fn benchmark(
         model_id: &str,
         models_dir: &Path,
         wav: &Path,
         runs: usize,
+        language: &str,
     ) -> Result<(), String> {
         let model = crate::models::find(model_id).ok_or("Unknown model id")?;
         let store = crate::models::ModelStore::new(models_dir.to_path_buf());
@@ -81,7 +82,7 @@ pub mod devtools {
 
         for run in 1..=runs {
             let started = Instant::now();
-            let text = engine.transcribe(&samples, "auto")?;
+            let text = engine.transcribe(&samples, language)?;
             let elapsed = started.elapsed();
             println!(
                 "  run {run}: {duration:.1}s of audio in {elapsed:.2?} ({:.0}x real time)",

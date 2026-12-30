@@ -53,7 +53,8 @@ pub struct Settings {
     pub recording_mode: RecordingMode,
     /// Id from `models::CATALOG`, or empty when nothing is selected yet.
     pub selected_model: String,
-    /// Whisper language code, or "auto" to detect.
+    /// Whisper language code, or "auto" to detect. Some models need a language
+    /// (`ModelInfo::requires_language`) and don't run on "auto".
     pub language: String,
     /// Most recently chosen languages, newest first, at most five, never "auto".
     pub recent_languages: Vec<String>,

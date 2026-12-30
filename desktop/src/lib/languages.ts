@@ -1,3 +1,5 @@
+import type { ModelStatus, Settings } from "./api";
+
 // Languages whisper.cpp supports (from `g_lang` in whisper.cpp), sorted by name.
 export const LANGUAGES: [code: string, name: string][] = [
   ["af", "Afrikaans"],
@@ -103,6 +105,27 @@ export const LANGUAGES: [code: string, name: string][] = [
 ];
 
 const NAMES = new Map(LANGUAGES);
+
+type LanguageSupport = Pick<ModelStatus, "languages" | "requiresLanguage">;
+
+/** Languages to offer with a model. The setting is only a hint for most models, so they get the full list. */
+export function languageChoices(model?: LanguageSupport) {
+  return model?.requiresLanguage ? LANGUAGES.filter(([code]) => model.languages?.includes(code)) : LANGUAGES;
+}
+
+/** Whether the model can't run until another language is chosen. */
+export function needsLanguageChoice(model: LanguageSupport | undefined, language: string) {
+  return Boolean(model?.requiresLanguage && !model.languages?.includes(language));
+}
+
+/** The settings change for choosing a language, which also remembers the last five. */
+export function chooseLanguage(settings: Pick<Settings, "recentLanguages">, language: string) {
+  const recentLanguages =
+    language === "auto"
+      ? settings.recentLanguages
+      : [language, ...settings.recentLanguages.filter((code) => code !== language)].slice(0, 5);
+  return { language, recentLanguages };
+}
 
 export function languageName(code: string) {
   return code === "auto" ? "Detect automatically" : (NAMES.get(code) ?? code.toUpperCase());

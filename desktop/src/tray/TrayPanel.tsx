@@ -26,7 +26,7 @@ import {
   startOfDay,
 } from "@/lib/format";
 import { useCopy, useDictationState, useEngineStatus, useHistory, useNow } from "@/lib/hooks";
-import { languageName } from "@/lib/languages";
+import { languageName, needsLanguageChoice } from "@/lib/languages";
 import { showLanguageMenu, showMicrophoneMenu, showModeMenu, showModelMenu } from "@/lib/menus";
 import { useStore } from "@/lib/store";
 import { useApplyTheme } from "@/lib/theme";
@@ -82,6 +82,7 @@ function Header() {
   if (recording) status = { dot: "bg-recording animate-pulse", label: `Recording ${formatClock((now - dictation.startedAtMs) / 1000)}` };
   else if (transcribing) status = { dot: "bg-white/60", label: "Transcribing…" };
   else if (!model) status = { dot: "bg-warning", label: "No model" };
+  else if (needsLanguageChoice(model, settings.language)) status = { dot: "bg-warning", label: "Choose language" };
   else if (engine.loading === model.id) status = { dot: "bg-white/60", label: "Loading model…" };
   else status = { dot: "bg-accent", label: "Ready" };
 
@@ -176,10 +177,12 @@ function QuickSettings() {
 
   const model = models.find((m) => m.id === settings.selectedModel);
   const device = devices.find((d) => d.id === settings.inputDevice);
+  let language = settings.language === "auto" ? "Auto-detect" : languageName(settings.language);
+  if (needsLanguageChoice(model, settings.language)) language = "Choose…";
 
   const rows: { icon: LucideIcon; label: string; value: string; onClick: () => void }[] = [
     { icon: Cpu, label: "Model", value: model?.name ?? "None", onClick: () => showModelMenu(settings) },
-    { icon: Globe, label: "Language", value: settings.language === "auto" ? "Auto-detect" : languageName(settings.language), onClick: () => showLanguageMenu(settings) },
+    { icon: Globe, label: "Language", value: language, onClick: () => showLanguageMenu(settings) },
     { icon: Mic, label: "Microphone", value: device?.name ?? "System default", onClick: () => showMicrophoneMenu(settings) },
     {
       icon: Hand,

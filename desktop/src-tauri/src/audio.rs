@@ -11,7 +11,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -30,6 +30,16 @@ pub const WHISPER_SAMPLE_RATE: u32 = 16_000;
 
 /// How often the level meter is updated while recording.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+
+/// If CoreAudio stops invoking the callback this long, the active device likely
+/// stalled across a display/device change and needs a fresh stream.
+const STREAM_STALL_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// How often to check whether the OS default input device changed while following it.
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Minimum pause between recovery attempts if no microphone is temporarily available.
+const RECOVERY_COOLDOWN: Duration = Duration::from_millis(500);
 
 /// Seconds of audio to reserve up front, so the device callback rarely has to
 /// grow the buffer during a typical dictation.
@@ -107,7 +117,9 @@ impl Recording {
                 let started = Instant::now();
                 let buffer = Buffer::default();
                 let level = Arc::new(AtomicU32::new(NO_LEVEL));
-                let (stream, sample_rate) = match open_stream(&device_id, &buffer, &level) {
+                let mut completed_samples = Vec::new();
+
+                let first = match open_stream(&device_id, &buffer, &level) {
                     Ok(opened) => opened,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -115,6 +127,11 @@ impl Recording {
                     }
                 };
                 let _ = ready_tx.send(Ok(()));
+
+                let mut active = Some(first);
+                let mut last_default_check = Instant::now();
+                let mut last_recovery_attempt = Instant::now() - RECOVERY_COOLDOWN;
+                let following_default = device_id.is_empty();
 
                 // Polling at half the meter's interval forwards every update
                 // without visibly delaying any.
@@ -128,17 +145,70 @@ impl Recording {
                             if bits != NO_LEVEL {
                                 on_level(f32::from_bits(bits));
                             }
+
+                            let current_default = if following_default
+                                && last_default_check.elapsed() >= DEFAULT_POLL_INTERVAL
+                            {
+                                last_default_check = Instant::now();
+                                Some(default_input_device_id())
+                            } else {
+                                None
+                            };
+
+                            let should_recover = match &active {
+                                None => true,
+                                Some(stream) => {
+                                    let since_cb = stream.health.since_last_callback();
+                                    let reason = recovery_reason(
+                                        stream.health.had_error.load(Ordering::Relaxed),
+                                        since_cb,
+                                        following_default,
+                                        stream.device_id.as_deref(),
+                                        current_default.as_ref().and_then(|d| d.as_deref()),
+                                    );
+                                    reason.is_some()
+                                }
+                            };
+
+                            if should_recover
+                                && last_recovery_attempt.elapsed() >= RECOVERY_COOLDOWN
+                            {
+                                last_recovery_attempt = Instant::now();
+                                on_level(0.0);
+                                if let Some(prev) = active.take() {
+                                    let rate = prev.sample_rate;
+                                    drop(prev);
+                                    append_resampled_segment(
+                                        &mut completed_samples,
+                                        &mut buffer.lock_unpoisoned(),
+                                        rate,
+                                    );
+                                }
+                                match open_stream(&device_id, &buffer, &level) {
+                                    Ok(reopened) => {
+                                        eprintln!("[audio] recovered microphone stream");
+                                        active = Some(reopened);
+                                    }
+                                    Err(e) => eprintln!("[audio] waiting for microphone: {e}"),
+                                }
+                            }
                         }
                     }
                 }
-                drop(stream);
-
-                // The callback can't be holding the lock now that the stream is
-                // gone, and a Vec<f32> is valid even if a callback panicked.
-                let samples = std::mem::take(&mut *buffer.lock_unpoisoned());
+                if let Some(prev) = active.take() {
+                    let rate = prev.sample_rate;
+                    drop(prev);
+                    // The callback can't be holding the lock now that the stream is
+                    // gone, and a Vec<f32> is valid even if a callback panicked.
+                    append_resampled_segment(
+                        &mut completed_samples,
+                        &mut buffer.lock_unpoisoned(),
+                        rate,
+                    );
+                }
                 let _ = done_tx.send(Captured {
                     duration_secs: started.elapsed().as_secs_f64(),
-                    samples: resample(&samples, sample_rate, WHISPER_SAMPLE_RATE),
+                    samples: completed_samples,
                 });
             })
             .map_err(|e| e.to_string())?;
@@ -163,11 +233,81 @@ impl Recording {
 /// since the meter only produces values in 0..1.
 const NO_LEVEL: u32 = u32::MAX;
 
+struct StreamHealth {
+    opened_at: Instant,
+    last_callback_ms: AtomicU64,
+    had_error: AtomicBool,
+}
+
+impl StreamHealth {
+    fn new() -> Self {
+        Self {
+            opened_at: Instant::now(),
+            last_callback_ms: AtomicU64::new(0),
+            had_error: AtomicBool::new(false),
+        }
+    }
+
+    fn record_callback(&self) {
+        let elapsed_ms = u64::try_from(self.opened_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_callback_ms.store(elapsed_ms, Ordering::Relaxed);
+    }
+
+    fn since_last_callback(&self) -> Duration {
+        let now_ms = u64::try_from(self.opened_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let last_ms = self.last_callback_ms.load(Ordering::Relaxed);
+        Duration::from_millis(now_ms.saturating_sub(last_ms))
+    }
+}
+
+struct OpenedStream {
+    _stream: cpal::Stream,
+    sample_rate: u32,
+    device_id: Option<String>,
+    health: Arc<StreamHealth>,
+}
+
+fn default_input_device_id() -> Option<String> {
+    cpal::default_host()
+        .default_input_device()
+        .and_then(|d| d.id().ok())
+        .map(|id| id.to_string())
+}
+
+fn recovery_reason(
+    had_error: bool,
+    since_last_callback: Duration,
+    following_default: bool,
+    open_device: Option<&str>,
+    observed_default: Option<&str>,
+) -> Option<&'static str> {
+    if had_error {
+        return Some("stream error");
+    }
+    if since_last_callback >= STREAM_STALL_TIMEOUT {
+        return Some("stream stalled");
+    }
+    if following_default
+        && let Some(current) = observed_default
+        && open_device != Some(current)
+    {
+        return Some("default input changed");
+    }
+    None
+}
+
+fn append_resampled_segment(out: &mut Vec<f32>, raw_buffer: &mut Vec<f32>, sample_rate: u32) {
+    let raw = std::mem::take(raw_buffer);
+    if !raw.is_empty() {
+        out.extend(resample(&raw, sample_rate, WHISPER_SAMPLE_RATE));
+    }
+}
+
 fn open_stream(
     device_id: &str,
     buffer: &Buffer,
     level: &Arc<AtomicU32>,
-) -> Result<(cpal::Stream, u32), String> {
+) -> Result<OpenedStream, String> {
     let host = cpal::default_host();
     let device = device_id
         .parse()
@@ -175,6 +315,7 @@ fn open_stream(
         .and_then(|id| host.device_by_id(&id))
         .or_else(|| host.default_input_device())
         .ok_or("No microphone found")?;
+    let active_device_id = device.id().ok().map(|id| id.to_string());
     let config = device
         .default_input_config()
         .map_err(|e| format!("Microphone config: {e}"))?;
@@ -187,10 +328,12 @@ fn open_stream(
         .lock_unpoisoned()
         .reserve(sample_rate as usize * RESERVE_SECS);
 
+    let health = Arc::new(StreamHealth::new());
     let sink = Sink {
         channels,
         buffer: buffer.clone(),
         level: level.clone(),
+        health: health.clone(),
         meter: LevelMeter::new(),
     };
     let stream = match format {
@@ -206,7 +349,12 @@ fn open_stream(
     stream
         .play()
         .map_err(|e| format!("Couldn't start the microphone: {e}"))?;
-    Ok((stream, sample_rate))
+    Ok(OpenedStream {
+        _stream: stream,
+        sample_rate,
+        device_id: active_device_id,
+        health,
+    })
 }
 
 /// Everything the device callback owns.
@@ -214,6 +362,7 @@ struct Sink {
     channels: usize,
     buffer: Buffer,
     level: Arc<AtomicU32>,
+    health: Arc<StreamHealth>,
     meter: LevelMeter,
 }
 
@@ -226,10 +375,12 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
+    let err_health = sink.health.clone();
     device
         .build_input_stream(
             *config,
             move |data: &[T], _: &_| {
+                sink.health.record_callback();
                 // Only the capture thread also locks, and only after the stream
                 // is dropped, so this never waits. Recovering from poisoning keeps
                 // a panic elsewhere from panicking the audio thread too.
@@ -243,7 +394,10 @@ where
                     sink.level.store(level.to_bits(), Ordering::Relaxed);
                 }
             },
-            |err| eprintln!("[audio] stream error: {err}"),
+            move |err| {
+                eprintln!("[audio] stream error: {err}");
+                err_health.had_error.store(true, Ordering::Relaxed);
+            },
             None,
         )
         .map_err(|e| format!("Couldn't open the microphone: {e}"))
@@ -456,5 +610,49 @@ mod tests {
     fn tones_above_the_new_nyquist_are_removed() {
         let out = resample(&sine(12_000.0, 48_000, 1.0), 48_000, 16_000);
         assert!(rms(&out) < 0.05, "aliasing left rms {}", rms(&out));
+    }
+
+    #[test]
+    fn recovery_triggers_on_error_stall_and_default_device_change() {
+        let active = Duration::from_millis(100);
+        assert_eq!(
+            recovery_reason(false, active, true, Some("mic-a"), Some("mic-a")),
+            None
+        );
+        assert_eq!(
+            recovery_reason(false, active, true, Some("mic-a"), None),
+            None
+        );
+        assert_eq!(
+            recovery_reason(true, active, false, Some("mic-a"), Some("mic-a")),
+            Some("stream error")
+        );
+        assert_eq!(
+            recovery_reason(false, STREAM_STALL_TIMEOUT, false, Some("mic-a"), None),
+            Some("stream stalled")
+        );
+        assert_eq!(
+            recovery_reason(false, active, true, Some("mic-a"), Some("mic-b")),
+            Some("default input changed")
+        );
+        // Explicit device selection ignores unrelated changes to the OS default.
+        assert_eq!(
+            recovery_reason(false, active, false, Some("mic-a"), Some("mic-b")),
+            None
+        );
+    }
+
+    #[test]
+    fn segments_from_different_rates_append_at_whisper_rate() {
+        let mut combined = Vec::new();
+        let mut first = sine(440.0, 48_000, 0.5);
+        append_resampled_segment(&mut combined, &mut first, 48_000);
+        assert!(first.is_empty());
+
+        let mut second = sine(440.0, 16_000, 0.5);
+        append_resampled_segment(&mut combined, &mut second, 16_000);
+        assert!(second.is_empty());
+
+        assert_eq!(combined.len(), 16_000);
     }
 }

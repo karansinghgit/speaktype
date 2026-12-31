@@ -7,7 +7,8 @@ mod permissions;
 use std::{path::Path, process::Command};
 
 use enigo::{Enigo, Key};
-use tauri::{TitleBarStyle, WebviewWindow};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+use tauri::{AppHandle, TitleBarStyle, WebviewWindow};
 
 pub use hotkey::MODIFIER_HOTKEYS;
 pub use permissions::{permission_settings_url, permissions, request_permission};
@@ -66,4 +67,33 @@ pub fn setup_notes() -> Vec<String> {
 pub fn style_main_window(window: &WebviewWindow) {
     let _ = window.set_title_bar_style(TitleBarStyle::Overlay);
     let _ = window.set_title("");
+}
+
+/// Switches macOS activation policy between `.regular` (Dock icon visible)
+/// and `.accessory` (menu bar only) at runtime.
+pub fn sync_dock_icon(app: &AppHandle, visible: bool) {
+    const REGULAR: isize = 0;
+    const ACCESSORY: isize = 1;
+    let target = if visible { REGULAR } else { ACCESSORY };
+    let _ = app.run_on_main_thread(move || {
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: +[NSApplication sharedApplication] returns a valid NSApplication
+            // singleton on the main thread; activationPolicy, setActivationPolicy:,
+            // and activateIgnoringOtherApps: use Apple's NSInteger/BOOL signatures.
+            unsafe {
+                let ns_app: Option<Retained<AnyObject>> =
+                    msg_send![class!(NSApplication), sharedApplication];
+                let Some(ns_app) = ns_app else {
+                    return;
+                };
+                let current: isize = msg_send![&*ns_app, activationPolicy];
+                if current != target {
+                    let _: bool = msg_send![&*ns_app, setActivationPolicy: target];
+                    if visible {
+                        let _: () = msg_send![&*ns_app, activateIgnoringOtherApps: true];
+                    }
+                }
+            }
+        });
+    });
 }

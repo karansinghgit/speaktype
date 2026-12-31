@@ -8,11 +8,18 @@
 //! - `setup_notes`: OS-specific hints shown in Settings.
 //! - `permissions`, `request_permission`, `permission_settings_url`: the OS
 //!   permissions dictation needs, for onboarding and Settings.
-//! - `style_main_window`: native window chrome tweaks.
+//! - `style_main_window`, `sync_dock_icon`: native window chrome and Dock behavior.
 //! - `NEURAL_ENGINE`, `extract_zip`, `ORT_ACCELERATOR`: speech model acceleration.
 
 use enigo::{Direction, Enigo, Key, Keyboard};
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+/// Shows the macOS Dock icon whenever the main window is visible, or when the
+/// tray icon is hidden so the user always has a way back into SpeakType.
+pub fn should_show_dock_icon(main_visible: bool, tray_visible: bool) -> bool {
+    main_visible || !tray_visible
+}
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -54,6 +61,10 @@ pub enum HotkeyEvent {
     Interrupted,
 }
 
+pub fn sync_dock_icon_for_app(app: &AppHandle, main_visible: bool, tray_visible: bool) {
+    sync_dock_icon(app, should_show_dock_icon(main_visible, tray_visible));
+}
+
 /// Receives single-modifier hotkey changes. Called on the listener's own
 /// thread, so it should return quickly.
 pub type HotkeyHandler = Box<dyn Fn(HotkeyEvent) + Send + Sync>;
@@ -78,4 +89,17 @@ fn press_combo(enigo: &mut Enigo, modifiers: &[Key], key: Key) -> Result<(), Str
         let _ = enigo.key(*modifier, Direction::Release);
     }
     result.map_err(|e| format!("Couldn't simulate paste: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_dock_icon;
+
+    #[test]
+    fn dock_icon_hides_only_when_window_closed_and_tray_present() {
+        assert!(should_show_dock_icon(true, true));
+        assert!(should_show_dock_icon(true, false));
+        assert!(should_show_dock_icon(false, false));
+        assert!(!should_show_dock_icon(false, true));
+    }
 }

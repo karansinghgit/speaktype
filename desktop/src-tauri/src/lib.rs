@@ -316,10 +316,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
-            // Closing the main window keeps SpeakType running in the tray.
+            // Closing the main window keeps SpeakType running in the tray and drops the Dock icon on macOS.
             ("main", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = window.hide();
+                let app = window.app_handle();
+                let tray_visible = app.state::<AppState>().settings().show_tray_icon;
+                platform::sync_dock_icon_for_app(app, false, tray_visible);
             }
             // The menu bar panel behaves like a popover: it closes when you click elsewhere.
             (tray::PANEL_LABEL, WindowEvent::Focused(false)) => {

@@ -93,10 +93,15 @@ pub async fn save_settings(
     if settings.selected_model != previous.selected_model {
         state.warm_up(&app, &settings.selected_model);
     }
-    if settings.show_tray_icon != previous.show_tray_icon
-        && let Some(tray) = app.tray_by_id(tray::TRAY_ID)
-    {
-        let _ = tray.set_visible(settings.show_tray_icon);
+    if settings.show_tray_icon != previous.show_tray_icon {
+        if let Some(tray) = app.tray_by_id(tray::TRAY_ID) {
+            let _ = tray.set_visible(settings.show_tray_icon);
+        }
+        let main_visible = app
+            .get_webview_window("main")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(true);
+        platform::sync_dock_icon_for_app(&app, main_visible, settings.show_tray_icon);
     }
     state.controller.send(Event::RefreshPill);
     let _ = app.emit("settings-changed", ());

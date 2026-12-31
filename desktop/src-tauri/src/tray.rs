@@ -19,6 +19,7 @@ use tauri::{
 use crate::{
     AppState, LockExt,
     dictation::{DictationState, Event},
+    platform,
 };
 
 pub const TRAY_ID: &str = "main";
@@ -97,6 +98,8 @@ pub fn show_state(app: &AppHandle, state: &DictationState) {
 /// Shows the main window, optionally on a specific screen ("settings", "history"…).
 pub fn open_main_window(app: &AppHandle, route: Option<&str>) {
     hide_panel(app);
+    let tray_visible = app.state::<AppState>().settings().show_tray_icon;
+    platform::sync_dock_icon_for_app(app, true, tray_visible);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

@@ -10,7 +10,7 @@ mod x11;
 use std::path::Path;
 
 use enigo::{Enigo, Key};
-use tauri::WebviewWindow;
+use tauri::{AppHandle, WebviewWindow};
 
 use super::{HotkeyHandler, Permission, PermissionKind};
 
@@ -65,6 +65,8 @@ pub fn permission_settings_url(_kind: PermissionKind) -> Option<&'static str> {
 }
 
 pub fn style_main_window(_window: &WebviewWindow) {}
+
+pub fn sync_dock_icon(_app: &AppHandle, _visible: bool) {}
 
 /// Single-modifier hotkeys aren't supported here yet.
 pub const MODIFIER_HOTKEYS: &[&str] = &[];

@@ -106,6 +106,11 @@ export function installBrowserPreview() {
           return settings;
         case "list_models":
           return models;
+        case "get_models_dir":
+          return "~/Library/Application Support/com.2048labs.speaktype/models";
+        case "open_models_dir":
+        case "import_model":
+          return null;
         case "get_engine_status":
           return { loaded: "small-en", loading: null };
         case "get_device_info":

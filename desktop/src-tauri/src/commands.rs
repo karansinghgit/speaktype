@@ -187,6 +187,51 @@ pub async fn cancel_download(state: State<'_, AppState>, id: String) -> CommandR
 }
 
 #[tauri::command]
+pub async fn get_models_dir(state: State<'_, AppState>) -> CommandResult<String> {
+    Ok(state.models.dir().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn open_models_dir(app: AppHandle, state: State<'_, AppState>) -> CommandResult<()> {
+    let dir = state.models.dir().to_path_buf();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener()
+        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn import_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    let import_app = app.clone();
+    let import_id = id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = import_app.state::<AppState>();
+        state
+            .models
+            .import_local(&import_id, std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let _ = app.emit("models-changed", ());
+    let mut settings = state.settings();
+    if settings.selected_model.is_empty() {
+        settings.selected_model = id.clone();
+        state.replace_settings(settings)?;
+        let _ = app.emit("settings-changed", ());
+    }
+    if state.settings().selected_model == id {
+        state.warm_up(&app, &id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn delete_model(
     app: AppHandle,
     state: State<'_, AppState>,

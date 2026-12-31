@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowLeft, ArrowRight, Check, Feather, Lock, Zap, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { LocalModelImport } from "@/components/LocalModelImport";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { PillPreview } from "@/components/brand/PillPreview";
 import { HotkeyPicker } from "@/components/settings/HotkeyPicker";
@@ -31,8 +32,9 @@ export function OnboardingScreen() {
   const back = () => setIndex((i) => Math.max(0, i - 1));
   const next = () => setIndex((i) => Math.min(steps.length - 1, i + 1));
   const finish = () => updateSettings({ hasCompletedOnboarding: true, hasShownModelPrompt: true });
-  // Dictation can't work without a model, so the model step can't be skipped.
-  const blocked = step === "model" && !models.some((m) => m.downloaded);
+  // Allow finishing setup when downloads are unavailable (e.g. offline or blocked proxy);
+  // the Dashboard reminds the user until a model is ready.
+  const canContinue = step !== "model" || models.some((m) => m.downloaded);
 
   return (
     <div className="relative flex h-full flex-col bg-app">
@@ -80,14 +82,8 @@ export function OnboardingScreen() {
               <ArrowRight size={16} />
             </Button>
           ) : (
-            <Button
-              variant="accent"
-              size="lg"
-              disabled={blocked}
-              title={blocked ? "Download a model to continue" : undefined}
-              onClick={next}
-            >
-              {step === "welcome" ? "Get started" : "Continue"}
+            <Button variant="accent" size="lg" onClick={next}>
+              {canContinue ? (step === "welcome" ? "Get started" : "Continue") : "Set up later"}
               <ArrowRight size={16} />
             </Button>
           )}
@@ -186,9 +182,12 @@ function ModelStep() {
       )}
       {!models.some((m) => m.downloaded) && (
         <p className="mt-4 text-center type-small text-ink-muted">
-          {model?.downloading ? "You can continue once the download finishes." : "Download a model to continue."}
+          {model?.downloading
+            ? "You can continue once the download finishes, or finish setup later."
+            : "Download or import a local model, or set one up later from AI Models."}
         </p>
       )}
+      <LocalModelImport compact />
     </>
   );
 }

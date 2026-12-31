@@ -297,6 +297,11 @@ impl ModelStore {
         }
     }
 
+    /// Where downloaded and imported models live on disk.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Nothing panics while holding this lock and the map is valid after every
     /// operation, so a poisoned lock is still safe to use.
     fn active(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
@@ -393,6 +398,36 @@ impl ModelStore {
     pub fn cancel(&self, id: &str) {
         if let Some(flag) = self.active().get(id) {
             flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Copies a locally obtained Whisper file or Parakeet folder into `self.dir`.
+    pub fn import_local(&self, id: &str, raw_path: &Path) -> Result<(), String> {
+        let model = find(id).ok_or("Unknown model")?;
+        if self.active().contains_key(id) {
+            return Err("Wait for the active download to finish or cancel it first".into());
+        }
+        let cleaned = raw_path
+            .to_str()
+            .map(str::trim)
+            .map(|s| s.trim_matches('"').trim_matches('\''))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| raw_path.to_path_buf());
+        if !cleaned.exists() {
+            return Err(format!("Path does not exist: {}", cleaned.display()));
+        }
+        let dest = self.path(model);
+        if same_existing_path(&cleaned, &dest) {
+            return if self.is_ready(model) {
+                Ok(())
+            } else {
+                Err("The model folder is missing required files".into())
+            };
+        }
+
+        match model.engine {
+            EngineKind::Whisper => import_whisper_file(&cleaned, &dest, model.id),
+            EngineKind::Parakeet => import_parakeet_dir(&cleaned, &dest, model.id),
         }
     }
 
@@ -629,6 +664,73 @@ impl Download<'_> {
         file.flush().await.map_err(|e| e.to_string())?;
         file.sync_all().await.map_err(|e| e.to_string())
     }
+}
+
+fn same_existing_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => a == b,
+    }
+}
+
+fn import_whisper_file(source: &Path, dest: &Path, model_id: &str) -> Result<(), String> {
+    let meta = std::fs::metadata(source).map_err(|e| format!("Couldn't inspect model: {e}"))?;
+    if !meta.is_file() {
+        return Err("Select a GGML .bin model file, not a folder".into());
+    }
+    if meta.len() == 0 {
+        return Err("Model file is empty".into());
+    }
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let part = with_suffix(dest, &format!(".{model_id}.import.part"));
+    let copied = copy_synced(source, &part).and_then(|()| std::fs::rename(&part, dest));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied.map_err(|e| format!("Couldn't import model: {e}"))
+}
+
+fn import_parakeet_dir(source: &Path, dest: &Path, model_id: &str) -> Result<(), String> {
+    if !source.is_dir() {
+        return Err("Select the Parakeet model folder containing its ONNX files".into());
+    }
+    for file in PARAKEET_FILES {
+        let src_file = source.join(file);
+        let ok = std::fs::metadata(&src_file)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        if !ok {
+            return Err(format!("Missing required file in model folder: {file}"));
+        }
+    }
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let staging = with_suffix(dest, &format!(".{model_id}.import"));
+    let _ = std::fs::remove_dir_all(&staging);
+    let result = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(&staging)?;
+        for file in PARAKEET_FILES {
+            copy_synced(&source.join(file), &staging.join(file))?;
+        }
+        if dest.exists() {
+            std::fs::remove_dir_all(dest)?;
+        }
+        std::fs::rename(&staging, dest)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result.map_err(|e| format!("Couldn't import model folder: {e}"))
+}
+
+fn copy_synced(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(src)?;
+    let mut output = std::fs::File::create(dst)?;
+    std::io::copy(&mut input, &mut output)?;
+    output.sync_all()
 }
 
 /// Unzips `zip` into `staging` and moves the folder named like `dest` into place.
@@ -879,5 +981,45 @@ mod tests {
             with_suffix(Path::new("/m/enc.mlmodelc"), ".tiny.extracting"),
             PathBuf::from("/m/enc.mlmodelc.tiny.extracting")
         );
+    }
+
+    #[test]
+    fn import_local_validates_and_installs_whisper_and_parakeet() {
+        let temp = TempStore::new();
+        let src_dir = temp.root.join("external");
+        std::fs::create_dir_all(&src_dir).unwrap();
+
+        let empty_file = src_dir.join("empty.bin");
+        std::fs::write(&empty_file, b"").unwrap();
+        assert!(temp.store.import_local("base", &empty_file).is_err());
+
+        let valid_bin = src_dir.join("custom-base.bin");
+        std::fs::write(&valid_bin, b"ggml-weights").unwrap();
+        temp.store.import_local("base", &valid_bin).unwrap();
+        assert!(temp.store.is_downloaded("base"));
+
+        // Importing directly from inside models dir works idempotently.
+        temp.store
+            .import_local("base", &temp.store.path(find("base").unwrap()))
+            .unwrap();
+
+        let incomplete_dir = src_dir.join("parakeet-incomplete");
+        std::fs::create_dir_all(&incomplete_dir).unwrap();
+        std::fs::write(incomplete_dir.join(PARAKEET_FILES[0]), b"x").unwrap();
+        assert!(
+            temp.store
+                .import_local("parakeet-tdt-v3", &incomplete_dir)
+                .is_err()
+        );
+
+        let complete_dir = src_dir.join("parakeet-complete");
+        std::fs::create_dir_all(&complete_dir).unwrap();
+        for file in PARAKEET_FILES {
+            std::fs::write(complete_dir.join(file), b"onnx-weights").unwrap();
+        }
+        temp.store
+            .import_local("parakeet-tdt-v3", &complete_dir)
+            .unwrap();
+        assert!(temp.store.is_downloaded("parakeet-tdt-v3"));
     }
 }

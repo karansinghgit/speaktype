@@ -1,5 +1,6 @@
 import { ArrowDown, Check, Laptop, RotateCw, Sparkles, Trash2, TriangleAlert, X, Zap } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { LocalModelImport } from "@/components/LocalModelImport";
 import { Badge, Button, Card, ConfirmDialog, IconButton, IconTile, Page, PageHeader, ProgressBar, Spinner } from "@/components/ui";
 import { api, type ModelStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -54,6 +55,8 @@ export function ModelsScreen() {
           ))}
         </ModelList>
       )}
+
+      <LocalModelImport />
     </Page>
   );
 }

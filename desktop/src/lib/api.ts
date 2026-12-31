@@ -176,6 +176,9 @@ export const api = {
   getDeviceInfo: () => invoke<DeviceReport>("get_device_info"),
   downloadModel: (id: string, accelerator?: boolean) => invoke<void>("download_model", { id, accelerator }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
+  getModelsDir: () => invoke<string>("get_models_dir"),
+  openModelsDir: () => invoke<void>("open_models_dir"),
+  importModel: (id: string, path: string) => invoke<void>("import_model", { id, path }),
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),
 
   getHistory: () => invoke<HistoryItem[]>("get_history"),

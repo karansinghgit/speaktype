@@ -1,19 +1,18 @@
-import { ArrowDown, ArrowLeft, ArrowRight, Check, Feather, Lock, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, Check, Feather, Lock, RotateCw, X, Zap, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { LogoMark } from "@/components/brand/LogoMark";
 import { PillPreview } from "@/components/brand/PillPreview";
 import { HotkeyPicker } from "@/components/settings/HotkeyPicker";
 import { PermissionList } from "@/components/PermissionList";
-import { Button, Card, IconTile, ProgressBar } from "@/components/ui";
-import { api, type ImportSummary } from "@/lib/api";
+import { Badge, Button, Card, IconButton, IconTile, ProgressBar } from "@/components/ui";
+import { api, type ImportSummary, type ModelStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { describeImport, formatModelSize } from "@/lib/format";
+import { accuracyTier, describeImport, formatLanguages, formatModelSize, speedTier } from "@/lib/format";
+import { useDeviceReport } from "@/lib/hooks";
 import { useStore } from "@/lib/store";
+import { defaultOnboardingModelId, sortOnboardingModels } from "./modelOptions";
 
 type Step = "welcome" | "permissions" | "model" | "ready";
-
-/** A small multilingual model, so setup doesn't start with a large download. */
-const STARTER_MODEL = "base";
 
 export function OnboardingScreen() {
   const { status, models, updateSettings } = useStore();
@@ -151,42 +150,136 @@ function Permissions() {
 }
 
 function ModelStep() {
-  const { models, progress, downloadModel, downloadErrors } = useStore();
-  const model = models.find((m) => m.id === STARTER_MODEL);
-  const p = model && progress[model.id];
-  const fraction = p && p.total ? p.downloaded / p.total : 0;
+  const { settings, models, progress, downloadModel, downloadErrors, updateSettings } = useStore();
+  const report = useDeviceReport();
+  const recommendedId = report?.recommendation.modelId;
+  const sorted = sortOnboardingModels(models, recommendedId);
+  const [focusedId, setFocusedId] = useState<string>(() => defaultOnboardingModelId(models, recommendedId));
+  const selectedId = models.some((m) => m.id === settings.selectedModel && m.downloaded)
+    ? settings.selectedModel
+    : models.some((m) => m.id === focusedId)
+      ? focusedId
+      : defaultOnboardingModelId(models, recommendedId);
+  const anyDownloading = models.some((m) => m.downloading);
+
+  useEffect(() => {
+    if (!models.some((m) => m.downloaded) && recommendedId) {
+      setFocusedId(recommendedId);
+    }
+  }, [models, recommendedId]);
+
+  const choose = (model: ModelStatus) => {
+    setFocusedId(model.id);
+    if (model.downloaded) {
+      updateSettings({ selectedModel: model.id }).catch(() => {});
+    }
+  };
 
   return (
     <>
       <StepHeader title="Get a speech model">
-        Transcription happens on your computer. Start with a small model, and switch to a more accurate one any time.
+        Transcription happens on your computer. Pick any model below to get started; you can switch any time.
       </StepHeader>
 
-      {model && (
-        <Card className="mt-10 flex items-center gap-4">
-          <IconTile icon={model.downloaded ? Check : ArrowDown} tone={model.downloaded ? "success" : "brand"} size="md" />
-          <div className="min-w-0 flex-1">
-            <h2 className="type-label">{model.name}</h2>
-            <p className="mt-0.5 type-small text-ink-secondary">
-              {formatModelSize(model.downloadMb)} · Any language
-            </p>
-            {model.downloading && <ProgressBar value={fraction} className="mt-3" />}
-            {downloadErrors[model.id] && <p className="mt-2 type-small text-danger">{downloadErrors[model.id]}</p>}
-          </div>
-          {model.downloaded ? (
-            <span className="type-label text-success">Ready</span>
-          ) : model.downloading ? (
-            <span className="type-small font-medium text-ink-secondary tabular-nums">{Math.round(fraction * 100)}%</span>
-          ) : (
-            <Button variant="accent" onClick={() => downloadModel(model.id)}>
-              Download
-            </Button>
-          )}
-        </Card>
-      )}
+      <Card padding="none" className="mt-8 max-h-[320px] overflow-y-auto">
+        <div role="radiogroup" aria-label="Speech model" className="divide-y divide-line-subtle">
+          {sorted.map((model) => {
+          const isSelected = model.id === selectedId;
+          const isRecommended = model.id === recommendedId;
+          const p = progress[model.id];
+          const fraction = p && p.total ? p.downloaded / p.total : 0;
+          const error = !model.downloaded && !model.downloading ? downloadErrors[model.id] : undefined;
+          const failed = Boolean(error);
+
+          return (
+            <div
+              key={model.id}
+              role="radio"
+              aria-checked={isSelected}
+              tabIndex={0}
+              onClick={() => choose(model)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  choose(model);
+                }
+              }}
+              className={cn(
+                "cursor-pointer px-4 py-3.5 transition-colors first:rounded-t-card last:rounded-b-card",
+                isSelected ? "bg-accent-soft/40" : "hover:bg-hover/50",
+              )}
+            >
+              <div className="flex items-center gap-3.5">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "grid size-[18px] shrink-0 place-items-center rounded-full transition-colors",
+                    model.downloaded && isSelected
+                      ? "bg-primary text-accent"
+                      : isSelected
+                        ? "border-2 border-accent"
+                        : "border-[1.5px] border-line-strong",
+                  )}
+                >
+                  {model.downloaded && isSelected && <Check size={11} strokeWidth={3} />}
+                  {!model.downloaded && isSelected && <span className="size-2 rounded-full bg-accent" />}
+                </span>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="type-label">{model.name}</span>
+                    {isRecommended && <Badge tone="accent">Recommended</Badge>}
+                  </div>
+                  <p className="mt-0.5 type-caption text-ink-muted">
+                    {formatLanguages(model)} · {speedTier(model.speed)} · {accuracyTier(model.accuracy)} ·{" "}
+                    {formatModelSize(model.downloaded ? model.sizeMb : model.downloadMb)}
+                  </p>
+                  {model.downloading && <ProgressBar value={fraction} className="mt-2 h-1" />}
+                </div>
+
+                <div className="shrink-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                  {model.downloaded ? (
+                    <Badge tone="success" icon={Check}>
+                      Ready
+                    </Badge>
+                  ) : model.downloading ? (
+                    <div className="flex items-center gap-2">
+                      <span className="type-small font-medium text-ink-secondary tabular-nums">
+                        {Math.round(fraction * 100)}%
+                      </span>
+                      <IconButton
+                        icon={X}
+                        label={`Cancel ${model.name} download`}
+                        size="sm"
+                        onClick={() => api.cancelDownload(model.id)}
+                      />
+                    </div>
+                  ) : (
+                    <Button
+                      variant={isSelected || isRecommended ? "accent" : "secondary"}
+                      size="sm"
+                      icon={failed ? RotateCw : ArrowDown}
+                      onClick={() => {
+                        setFocusedId(model.id);
+                        downloadModel(model.id);
+                      }}
+                    >
+                      {failed ? "Try again" : "Download"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {error && <p className="mt-2 pl-8 type-small text-danger">{error}</p>}
+            </div>
+          );
+          })}
+        </div>
+      </Card>
+
       {!models.some((m) => m.downloaded) && (
         <p className="mt-4 text-center type-small text-ink-muted">
-          {model?.downloading ? "You can continue once the download finishes." : "Download a model to continue."}
+          {anyDownloading ? "You can continue once a download finishes." : "Download a model to continue."}
         </p>
       )}
     </>

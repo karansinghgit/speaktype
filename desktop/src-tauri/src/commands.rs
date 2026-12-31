@@ -124,8 +124,7 @@ pub struct EngineStatus {
 
 #[tauri::command]
 pub async fn get_engine_status(state: State<'_, AppState>) -> CommandResult<EngineStatus> {
-    let loading = state.engine_loading.lock_unpoisoned().clone();
-    // While a model loads the engine is locked, and nothing is usable yet anyway.
+    let loading = state.loading_model().map(str::to_string);
     let loaded = state
         .engine
         .try_lock_unpoisoned()
@@ -197,6 +196,9 @@ pub async fn delete_model(
     let unload_id = id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = unload_app.state::<AppState>();
+        if state.loading_model() == Some(unload_id.as_str()) {
+            state.invalidate_model_load(&unload_app);
+        }
         let mut engine = state.engine.lock_unpoisoned();
         if engine.loaded_model() == Some(unload_id.as_str()) {
             engine.unload();

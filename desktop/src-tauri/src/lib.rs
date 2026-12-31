@@ -15,7 +15,8 @@ mod settings;
 mod text;
 mod tray;
 
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, TryLockError};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
@@ -118,14 +119,227 @@ impl<T> LockExt<T> for Mutex<T> {
     }
 }
 
+/// Bounded timeout for loading a model so a wedged CoreML/ONNX initializer can't
+/// hang the pill and engine forever.
+const MODEL_LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+type SharedOutcome = Arc<(Mutex<Option<Result<(), String>>>, Condvar)>;
+
+#[derive(Default)]
+struct LoadCoordinator {
+    state: Mutex<LoadState>,
+}
+
+#[derive(Default)]
+struct LoadState {
+    generation: u64,
+    in_flight: Option<InFlightLoad>,
+}
+
+struct InFlightLoad {
+    generation: u64,
+    model_id: &'static str,
+    started_at: Instant,
+    done: SharedOutcome,
+}
+
+impl LoadCoordinator {
+    fn loading_model(&self) -> Option<&'static str> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .in_flight
+            .as_ref()
+            .map(|active| active.model_id)
+    }
+
+    /// Coordinates loading `model` using `load_fn` with a `timeout`, without
+    /// holding `engine` locked while the loader runs.
+    fn run_load(
+        &self,
+        engine: &Mutex<Engine>,
+        model: &'static ModelInfo,
+        timeout: Duration,
+        on_change: impl Fn() + Copy,
+        load_fn: impl FnOnce() -> Result<Engine, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if engine.lock_unpoisoned().loaded_model() == Some(model.id) {
+            return Ok(());
+        }
+
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(active) = &state.in_flight
+            && active.model_id == model.id
+        {
+            let target_gen = active.generation;
+            let started_at = active.started_at;
+            let done = active.done.clone();
+            drop(state);
+            return self.wait_for_in_flight(
+                target_gen, model.name, started_at, timeout, &done, on_change,
+            );
+        }
+
+        // Unload any previously active model first so two large models aren't in RAM
+        // together, then release `engine` immediately before running the loader.
+        engine.lock_unpoisoned().unload();
+        state.generation += 1;
+        let load_gen = state.generation;
+        let done: SharedOutcome = Arc::new((Mutex::new(None), Condvar::new()));
+        state.in_flight = Some(InFlightLoad {
+            generation: load_gen,
+            model_id: model.id,
+            started_at: Instant::now(),
+            done: done.clone(),
+        });
+        drop(state);
+
+        on_change();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawn = std::thread::Builder::new()
+            .name(format!("model-load-{}", model.id))
+            .spawn(move || {
+                let _ = tx.send(load_fn());
+            });
+        if let Err(e) = spawn {
+            let err = format!("Couldn't start model loader: {e}");
+            self.finish_in_flight(load_gen, &done, Err(err.clone()), on_change);
+            return Err(err);
+        }
+
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(loaded_engine)) => {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                if state.generation == load_gen {
+                    *engine.lock_unpoisoned() = loaded_engine;
+                    if state
+                        .in_flight
+                        .as_ref()
+                        .is_some_and(|active| active.generation == load_gen)
+                    {
+                        state.in_flight = None;
+                    }
+                    drop(state);
+                    Self::notify_done(&done, Ok(()));
+                    on_change();
+                    Ok(())
+                } else {
+                    drop(state);
+                    drop(loaded_engine);
+                    let err = Err("Model load was superseded".into());
+                    Self::notify_done(&done, err.clone());
+                    err
+                }
+            }
+            Ok(Err(e)) => {
+                self.finish_in_flight(load_gen, &done, Err(e.clone()), on_change);
+                Err(e)
+            }
+            Err(_) => {
+                let err = timeout_error(model.name);
+                self.finish_in_flight(load_gen, &done, Err(err.clone()), on_change);
+                Err(err)
+            }
+        }
+    }
+
+    fn wait_for_in_flight(
+        &self,
+        target_gen: u64,
+        model_name: &str,
+        started_at: Instant,
+        timeout: Duration,
+        done: &SharedOutcome,
+        on_change: impl Fn(),
+    ) -> Result<(), String> {
+        let mut guard = done.0.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(outcome) = guard.as_ref() {
+                return outcome.clone();
+            }
+            let remaining = timeout.saturating_sub(started_at.elapsed());
+            if remaining.is_zero() {
+                drop(guard);
+                let err = timeout_error(model_name);
+                self.finish_in_flight(target_gen, done, Err(err.clone()), on_change);
+                return Err(err);
+            }
+            let (next, wait_res) = done
+                .1
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(PoisonError::into_inner);
+            guard = next;
+            if let Some(outcome) = guard.as_ref() {
+                return outcome.clone();
+            }
+            if wait_res.timed_out() {
+                drop(guard);
+                let err = timeout_error(model_name);
+                self.finish_in_flight(target_gen, done, Err(err.clone()), on_change);
+                return Err(err);
+            }
+        }
+    }
+
+    fn finish_in_flight(
+        &self,
+        load_gen: u64,
+        done: &SharedOutcome,
+        outcome: Result<(), String>,
+        on_change: impl Fn(),
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let cleared = state
+            .in_flight
+            .as_ref()
+            .is_some_and(|active| active.generation == load_gen);
+        if state.generation == load_gen {
+            state.generation += 1;
+        }
+        if cleared {
+            state.in_flight = None;
+        }
+        drop(state);
+        Self::notify_done(done, outcome);
+        if cleared {
+            on_change();
+        }
+    }
+
+    fn notify_done(done: &SharedOutcome, outcome: Result<(), String>) {
+        let mut guard = done.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(outcome);
+            done.1.notify_all();
+        }
+    }
+
+    fn cancel_in_flight(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.generation += 1;
+        let cleared = state.in_flight.take();
+        drop(state);
+        if let Some(active) = cleared {
+            Self::notify_done(&active.done, Err("Model load was cancelled".into()));
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn timeout_error(model_name: &str) -> String {
+    format!("Loading {model_name} timed out — try a smaller model or restart SpeakType")
+}
+
 pub(crate) struct AppState {
     settings: RwLock<Settings>,
     settings_store: SettingsStore,
     pub models: ModelStore,
-    /// Held for the whole of a model load or transcription.
+    /// Held while swapping or transcribing, never while initializing weights.
     pub engine: Mutex<Engine>,
-    /// The model currently being loaded into memory, if any.
-    pub engine_loading: Mutex<Option<String>>,
+    load_coordinator: LoadCoordinator,
     pub history: Mutex<History>,
     pub controller: Controller,
     pub dictation_state: Mutex<DictationState>,
@@ -158,22 +372,34 @@ impl AppState {
         self.device.get_or_init(device::detect)
     }
 
-    /// Loads `model` into `engine`, telling the UI while it happens.
-    pub fn load_model(
+    /// The model currently being loaded, if any.
+    pub fn loading_model(&self) -> Option<&'static str> {
+        self.load_coordinator.loading_model()
+    }
+
+    /// Loads `model` into `engine` with a timeout, telling the UI while it happens.
+    pub fn ensure_model_loaded(
         &self,
         app: &AppHandle,
-        engine: &mut Engine,
-        model: &ModelInfo,
+        model: &'static ModelInfo,
     ) -> Result<(), String> {
-        if engine.loaded_model() == Some(model.id) {
-            return Ok(());
+        let path = self.models.path(model);
+        self.load_coordinator.run_load(
+            &self.engine,
+            model,
+            MODEL_LOAD_TIMEOUT,
+            || {
+                let _ = app.emit("engine-changed", ());
+            },
+            move || Engine::load_standalone(model, &path),
+        )
+    }
+
+    /// Cancels any pending model-load installation (used when deleting a model).
+    pub fn invalidate_model_load(&self, app: &AppHandle) {
+        if self.load_coordinator.cancel_in_flight() {
+            let _ = app.emit("engine-changed", ());
         }
-        *self.engine_loading.lock_unpoisoned() = Some(model.id.to_string());
-        let _ = app.emit("engine-changed", ());
-        let result = engine.load(model, &self.models.path(model));
-        *self.engine_loading.lock_unpoisoned() = None;
-        let _ = app.emit("engine-changed", ());
-        result
     }
 
     /// Loads a downloaded model in the background so the first dictation is fast.
@@ -189,8 +415,7 @@ impl AppState {
             .name("warm-up".into())
             .spawn(move || {
                 let state = app.state::<AppState>();
-                let mut engine = state.engine.lock_unpoisoned();
-                if let Err(e) = state.load_model(&app, &mut engine, model) {
+                if let Err(e) = state.ensure_model_loaded(&app, model) {
                     eprintln!("[models] warm-up failed: {e}");
                 }
             });
@@ -277,7 +502,7 @@ pub fn run() {
                 settings_store,
                 models: ModelStore::new(data_dir.join("models")),
                 engine: Mutex::default(),
-                engine_loading: Mutex::new(None),
+                load_coordinator: LoadCoordinator::default(),
                 history: Mutex::new(history),
                 legacy_import: Mutex::new(legacy_import),
                 controller: Controller::spawn(app.handle().clone())?,
@@ -368,4 +593,135 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (app, event);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+    };
+
+    fn test_model(id: &str) -> &'static ModelInfo {
+        models::find(id).expect("catalog model exists")
+    }
+
+    #[test]
+    fn wedged_load_times_out_and_leaves_engine_unlocked() {
+        let coord = LoadCoordinator::default();
+        let engine = Mutex::new(Engine::default());
+        let changes = AtomicUsize::new(0);
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let err = coord
+            .run_load(
+                &engine,
+                test_model("tiny"),
+                Duration::from_millis(40),
+                || {
+                    changes.fetch_add(1, Ordering::SeqCst);
+                },
+                move || {
+                    let _ = release_rx.recv();
+                    Ok(Engine::default())
+                },
+            )
+            .unwrap_err();
+
+        assert!(err.contains("timed out"), "{err}");
+        assert_eq!(coord.loading_model(), None);
+        assert!(engine.try_lock_unpoisoned().is_some());
+        assert!(changes.load(Ordering::SeqCst) >= 2);
+
+        // Even when the wedged loader eventually finishes, it must not install or pollute state.
+        let _ = release_tx.send(());
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(coord.loading_model(), None);
+        assert_eq!(engine.lock_unpoisoned().loaded_model(), None);
+    }
+
+    #[test]
+    fn concurrent_waiter_receives_same_failure_without_double_spawning() {
+        let coord = Arc::new(LoadCoordinator::default());
+        let engine = Arc::new(Mutex::new(Engine::default()));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+
+        let c1 = coord.clone();
+        let e1 = engine.clone();
+        let s1 = starts.clone();
+        let t1 = thread::spawn(move || {
+            c1.run_load(
+                &e1,
+                test_model("base"),
+                Duration::from_secs(2),
+                || {},
+                move || {
+                    s1.fetch_add(1, Ordering::SeqCst);
+                    let _ = gate_rx.recv();
+                    Err("bad weights".into())
+                },
+            )
+        });
+
+        // Wait briefly until in_flight is visible.
+        while coord.loading_model() != Some("base") {
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let c2 = coord.clone();
+        let e2 = engine.clone();
+        let t2 = thread::spawn(move || {
+            c2.run_load(
+                &e2,
+                test_model("base"),
+                Duration::from_secs(2),
+                || {},
+                || panic!("waiter must not spawn a second load"),
+            )
+        });
+
+        thread::sleep(Duration::from_millis(20));
+        let _ = gate_tx.send(());
+        let err1 = t1.join().unwrap().unwrap_err();
+        let err2 = t2.join().unwrap().unwrap_err();
+        assert_eq!(err1, "bad weights");
+        assert_eq!(err2, "bad weights");
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(coord.loading_model(), None);
+    }
+
+    #[test]
+    fn cancel_in_flight_prevents_stale_engine_installation() {
+        let coord = Arc::new(LoadCoordinator::default());
+        let engine = Arc::new(Mutex::new(Engine::default()));
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+
+        let c1 = coord.clone();
+        let e1 = engine.clone();
+        let t1 = thread::spawn(move || {
+            c1.run_load(
+                &e1,
+                test_model("tiny"),
+                Duration::from_secs(2),
+                || {},
+                move || {
+                    let _ = gate_rx.recv();
+                    Ok(Engine::default())
+                },
+            )
+        });
+
+        while coord.loading_model() != Some("tiny") {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(coord.cancel_in_flight());
+        assert_eq!(coord.loading_model(), None);
+
+        let _ = gate_tx.send(());
+        let err = t1.join().unwrap().unwrap_err();
+        assert_eq!(err, "Model load was superseded");
+        assert_eq!(engine.lock_unpoisoned().loaded_model(), None);
+    }
 }

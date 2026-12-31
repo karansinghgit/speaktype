@@ -38,6 +38,12 @@ impl Engine {
             return Ok(());
         }
         self.loaded = None;
+        *self = Self::load_standalone(model, path)?;
+        Ok(())
+    }
+
+    /// Loads a model without holding a lock on any existing [`Engine`] instance.
+    pub fn load_standalone(model: &ModelInfo, path: &Path) -> Result<Self, String> {
         let loaded = match model.engine {
             EngineKind::Whisper => Loaded::Whisper(whisper::Whisper::load(path)?),
             #[cfg(parakeet)]
@@ -45,8 +51,9 @@ impl Engine {
             #[cfg(not(parakeet))]
             EngineKind::Parakeet => return Err("Parakeet models don't run on Intel Macs".into()),
         };
-        self.loaded = Some((model.id, loaded));
-        Ok(())
+        Ok(Self {
+            loaded: Some((model.id, loaded)),
+        })
     }
 
     pub fn unload(&mut self) {

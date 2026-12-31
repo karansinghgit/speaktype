@@ -3,14 +3,12 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::MutexGuard,
 };
 
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     AppState, LockExt,
-    engine::Engine,
     history::{self, HistoryItem},
     media, models, text,
 };
@@ -71,17 +69,24 @@ pub fn run(
         .filter(|m| state.models.is_downloaded(m.id))
         .ok_or(Error::NoModel)?;
 
-    let mut engine = lock_engine(&state, &on_warming);
-    if engine.loaded_model() != Some(model.id) {
+    if state.engine.lock_unpoisoned().loaded_model() != Some(model.id) {
         on_warming(true);
-        let loaded = state.load_model(app, &mut engine, model);
+        let loaded = state.ensure_model_loaded(app, model);
         on_warming(false);
         loaded.map_err(Error::ModelLoad)?;
     }
-    let raw = engine
-        .transcribe(samples, &settings.language)
-        .map_err(Error::Transcribe)?;
-    drop(engine);
+
+    let raw = {
+        let mut engine = state.engine.lock_unpoisoned();
+        if engine.loaded_model() != Some(model.id) {
+            return Err(Error::ModelLoad(
+                "Model was unloaded before transcription".into(),
+            ));
+        }
+        engine
+            .transcribe(samples, &settings.language)
+            .map_err(Error::Transcribe)?
+    };
 
     let text = text::process(
         &raw,
@@ -126,17 +131,6 @@ pub fn run(
         model: model.name.into(),
         audio_path: None,
     }))
-}
-
-/// If a warm-up holds the engine, the model is still loading, so report that while waiting.
-fn lock_engine<'a>(state: &'a AppState, on_warming: &impl Fn(bool)) -> MutexGuard<'a, Engine> {
-    if let Some(engine) = state.engine.try_lock_unpoisoned() {
-        return engine;
-    }
-    on_warming(true);
-    let engine = state.engine.lock_unpoisoned();
-    on_warming(false);
-    engine
 }
 
 fn save_recording(dir: &Path, samples: &[f32]) -> Option<PathBuf> {
